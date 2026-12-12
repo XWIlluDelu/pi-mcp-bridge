@@ -19,11 +19,15 @@ export const NOT_ADMITTED = Object.freeze({
   SERVICE_BUSY: 503,
 });
 
+export async function readHttpToken(tokenFile) {
+  const token = (await readPrivateFile(tokenFile, 257)).text.replace(/\n$/, '');
+  if (!/^[A-Za-z0-9._~-]{32,256}$/.test(token)) throw new Error('INVALID_BACKEND_TOKEN');
+  return token;
+}
+
 export async function loadHttpConfig(file) {
   const { config } = await readOwnerConfig(file);
-  const settings = config.http;
-  if (!settings) throw new Error('INVALID_HTTP_CONFIG');
-  const token = (await readPrivateFile(settings.tokenFile, 257)).text.replace(/\n$/, '');
-  if (!/^[A-Za-z0-9._~-]{32,256}$/.test(token)) throw new Error('INVALID_BACKEND_TOKEN');
-  return { config, token, port: settings.port };
+  if (!config.http) throw new Error('INVALID_HTTP_CONFIG');
+  const { port, tokenFile } = config.http;
+  return { config, port, token: await readHttpToken(tokenFile) };
 }

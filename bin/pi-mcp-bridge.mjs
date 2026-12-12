@@ -1,22 +1,29 @@
 #!/usr/bin/env node
+import { parseArgs } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { readOwnerConfig, registryDirectory } from '../src/core/owner-config.mjs';
-import { loadHttpConfig } from '../src/mcp/http-config.mjs';
-import { assertNativeDirectory, assertPrivateDirectory, ifMissing } from '../src/core/storage.mjs';
-import { privateDirectory } from '../src/runtime/attachments.mjs';
+import { ACTIONS } from '../src/core/permissions.mjs';
+import {
+  readOwnerConfig,
+  registryDirectory,
+  validateOwnerConfig,
+} from '../src/core/owner-config.mjs';
+import { readHttpToken } from '../src/mcp/http-config.mjs';
+import {
+  assertNativeDirectory,
+  assertPrivateDirectory,
+  atomicJson,
+  ifMissing,
+  writeNewFile,
+} from '../src/core/storage.mjs';
+import { fitsSocketPath, privateDirectory } from '../src/runtime/attachments.mjs';
 import { resolvePiLaunch } from '../src/runtime/pi-installation.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-
-function defaultConfigDir() {
-  if (process.env.XDG_CONFIG_HOME) return path.join(process.env.XDG_CONFIG_HOME, 'pi-mcp-bridge');
-  return path.join(os.homedir(), '.config', 'pi-mcp-bridge');
-}
+const src = path.resolve(import.meta.dirname, '../src');
+const companionEntry = path.join(src, 'attach-extension.mjs');
 
 function defaultStateDir() {
   if (process.env.XDG_STATE_HOME) return path.join(process.env.XDG_STATE_HOME, 'pi-mcp-bridge');
@@ -31,67 +38,54 @@ function defaultAgentDir() {
     : path.join(os.homedir(), '.pi', 'agent');
 }
 
-async function canonicalEnsureDir(dir, mode = 0o700) {
-  await fs.mkdir(dir, { recursive: true, mode });
+async function canonicalEnsureDir(dir) {
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   return fs.realpath(dir);
 }
 
-function parseFlags(args) {
-  const flags = {};
-  const positionals = [];
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (!arg.startsWith('--')) {
-      positionals.push(arg);
-      continue;
-    }
-    const eq = arg.indexOf('=');
-    if (eq > 0) {
-      flags[arg.slice(2, eq)] = arg.slice(eq + 1);
-    } else if (['force', 'allow-command', 'allow-delete', 'json'].includes(arg.slice(2))) {
-      flags[arg.slice(2)] = true;
-    } else if (i + 1 < args.length) {
-      flags[arg.slice(2)] = args[++i];
-    } else {
-      flags[arg.slice(2)] = true;
-    }
-  }
-  return { flags, positionals };
+function configArgs(args, options) {
+  const file = args[0]?.startsWith('-') ? undefined : args[0];
+  const { values: flags } = parseArgs({
+    args: file === undefined ? args : args.slice(1),
+    options: { json: { type: 'boolean' }, ...options },
+  });
+  const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  const configPath = path.resolve(file ?? path.join(base, 'pi-mcp-bridge', 'owner.json'));
+  return { flags, configPath };
 }
 
 export async function initConfig(args = []) {
-  const { flags, positionals } = parseFlags(args);
-  const configPath = path.resolve(positionals[0] ?? path.join(defaultConfigDir(), 'owner.json'));
-  const configDir = await canonicalEnsureDir(path.dirname(configPath), 0o700);
+  const { flags, configPath } = configArgs(args, {
+    project: { type: 'string' },
+    sessions: { type: 'string' },
+    state: { type: 'string' },
+    'http-port': { type: 'string' },
+    force: { type: 'boolean' },
+    'allow-command': { type: 'boolean', default: false },
+    'allow-delete': { type: 'boolean', default: false },
+  });
+  const configDir = await canonicalEnsureDir(path.dirname(configPath));
   const resolvedConfig = path.join(configDir, path.basename(configPath));
 
   const existing = await fs.lstat(resolvedConfig).catch(ifMissing);
-  if (existing && !flags.force) {
-    throw new Error(
-      `Config already exists at ${resolvedConfig}. Pass --force to overwrite or run "pi-mcp-bridge doctor ${resolvedConfig}".`,
-    );
-  }
+  if (existing && !flags.force)
+    throw new Error(`Config already exists at ${resolvedConfig}. Pass --force to overwrite.`);
+  if (existing && !existing.isFile()) throw new Error(`Expected a regular file: ${resolvedConfig}`);
 
-  const projectInput = path.resolve(flags.project ?? process.cwd());
-  const project = await fs.realpath(projectInput);
-  const projectStat = await fs.stat(project);
-  if (!projectStat.isDirectory()) throw new Error(`Project path is not a directory: ${project}`);
+  const project = await fs.realpath(flags.project ?? process.cwd());
+  if (!(await fs.stat(project)).isDirectory()) throw new Error(`Not a directory: ${project}`);
 
-  const sessionsInput = path.resolve(flags.sessions ?? path.join(defaultAgentDir(), 'sessions'));
-  const sessionsDir = await canonicalEnsureDir(sessionsInput, 0o700);
-  const stateDir = await canonicalEnsureDir(path.resolve(flags.state ?? defaultStateDir()), 0o700);
+  const sessionsDir = await canonicalEnsureDir(
+    flags.sessions ?? path.join(defaultAgentDir(), 'sessions'),
+  );
+  const stateDir = await canonicalEnsureDir(flags.state ?? defaultStateDir());
 
-  // Unix domain socket paths are capped at 104 bytes on macOS (108 on Linux).
-  // If stateDir/ipc would exceed the 100-byte safety ceiling, pick a short private attachmentDir.
   let attachmentDir;
-  const defaultIpc = path.join(stateDir, 'ipc');
-  if (Buffer.byteLength(path.join(defaultIpc, '2147483647-12345678.sock')) > 100) {
-    const shortHomeIpc = path.join(os.homedir(), '.pi-mcp-ipc');
-    const candidate =
-      Buffer.byteLength(path.join(shortHomeIpc, '2147483647-12345678.sock')) <= 100
-        ? shortHomeIpc
-        : path.join('/tmp', `pm-ipc-${process.getuid?.() ?? 'u'}`);
-    attachmentDir = await canonicalEnsureDir(candidate, 0o700);
+  if (!fitsSocketPath(registryDirectory({ stateDir }))) {
+    const home = path.join(os.homedir(), '.pi-mcp-ipc');
+    attachmentDir = await canonicalEnsureDir(
+      fitsSocketPath(home) ? home : path.join('/tmp', `pm-ipc-${process.getuid()}`),
+    );
   }
 
   const config = {
@@ -99,15 +93,7 @@ export async function initConfig(args = []) {
     ...(attachmentDir ? { attachmentDir } : {}),
     sessionRoots: [sessionsDir],
     folders: [{ path: project }],
-    defaults: {
-      list: false,
-      read: false,
-      send: false,
-      command: false,
-      stop: false,
-      create: false,
-      delete: false,
-    },
+    defaults: Object.fromEntries(ACTIONS.map((action) => [action, false])),
     grants: [
       {
         folder: project,
@@ -116,40 +102,34 @@ export async function initConfig(args = []) {
         send: true,
         stop: true,
         create: true,
-        command: Boolean(flags['allow-command']),
-        delete: Boolean(flags['allow-delete']),
+        command: flags['allow-command'],
+        delete: flags['allow-delete'],
       },
     ],
   };
 
-  let tokenFile;
-  if (flags['http-port']) {
-    const port = Number(flags['http-port']);
-    if (!Number.isInteger(port) || port < 1 || port > 65535)
-      throw new Error(`Invalid --http-port: ${flags['http-port']}`);
-    tokenFile = path.join(configDir, 'bridge-token');
-    const tokenExists = await fs.lstat(tokenFile).catch(ifMissing);
-    if (!tokenExists || flags.force) {
-      await fs.writeFile(tokenFile, randomBytes(32).toString('base64url') + '\n', { mode: 0o600 });
-      await fs.chmod(tokenFile, 0o600);
-    }
-    config.http = { port, tokenFile };
+  const tokenFile = path.join(configDir, 'bridge-token');
+  if (flags['http-port'] !== undefined)
+    config.http = { port: Number(flags['http-port']), tokenFile };
+  validateOwnerConfig(config);
+  if (config.http) {
+    if (tokenFile === resolvedConfig) throw new Error('Config and token paths must differ');
+    if (await fs.lstat(tokenFile).catch(ifMissing)) await readHttpToken(tokenFile);
+    else await writeNewFile(tokenFile, randomBytes(32).toString('base64url') + '\n');
   }
 
-  await fs.writeFile(resolvedConfig, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
-  await fs.chmod(resolvedConfig, 0o600);
+  if (flags.force) await atomicJson(resolvedConfig, config);
+  else await writeNewFile(resolvedConfig, JSON.stringify(config, null, 2) + '\n');
 
-  const serverEntry = path.join(ROOT, 'src', 'server.mjs');
-  const companionEntry = path.join(ROOT, 'src', 'attach-extension.mjs');
   const result = {
     configPath: resolvedConfig,
     project,
     sessionRoots: config.sessionRoots,
     stateDir,
-    ...(tokenFile ? { httpPort: config.http.port, tokenFile } : {}),
+    ...(config.http ? { httpPort: config.http.port, tokenFile } : {}),
     mcpClientConfig: {
       command: 'node',
-      args: [serverEntry, resolvedConfig],
+      args: [path.join(src, 'server.mjs'), resolvedConfig],
     },
     piCompanionExtension: companionEntry,
   };
@@ -160,7 +140,7 @@ export async function initConfig(args = []) {
   }
 
   console.log(`Created ${resolvedConfig}`);
-  if (tokenFile) console.log(`Created HTTP token at ${tokenFile} (port ${config.http.port})`);
+  if (config.http) console.log(`HTTP token at ${tokenFile} (port ${config.http.port})`);
   console.log('\n1) Add to your MCP client (Claude Desktop, Claude Code, Cursor, Pi, etc.):');
   console.log(JSON.stringify(result.mcpClientConfig, null, 2));
   console.log('\n2) Optional: register live TUI companion in ~/.pi/agent/settings.json:');
@@ -170,8 +150,7 @@ export async function initConfig(args = []) {
 }
 
 export async function runDoctor(args = []) {
-  const { flags, positionals } = parseFlags(args);
-  const configPath = path.resolve(positionals[0] ?? path.join(defaultConfigDir(), 'owner.json'));
+  const { flags, configPath } = configArgs(args);
   const checks = [];
   const record = (name, ok, detail, warn = false) =>
     checks.push({ name, status: ok ? 'ok' : warn ? 'warn' : 'fail', detail });
@@ -196,51 +175,48 @@ export async function runDoctor(args = []) {
     record('owner.json', false, `${configPath}: ${error.code ?? error.message}`);
   }
 
+  async function checkDirectory(name, dir, validate) {
+    try {
+      await validate(dir);
+      record(name, true, dir);
+    } catch (error) {
+      record(name, false, `${dir}: ${error.code ?? error.message}`);
+    }
+  }
+
   if (loaded) {
     const { config } = loaded;
-    try {
-      await fs.mkdir(config.stateDir, { recursive: true, mode: 0o700 });
-      await assertPrivateDirectory(config.stateDir);
-      record('stateDir', true, config.stateDir);
-    } catch (error) {
-      record('stateDir', false, `${config.stateDir}: ${error.message}`);
-    }
-
-    for (const root of config.sessionRoots) {
-      try {
-        await assertNativeDirectory(root);
-        record('sessionRoot', true, root);
-      } catch (error) {
-        record('sessionRoot', false, `${root}: ${error.code ?? error.message}`);
-      }
-    }
+    await checkDirectory('stateDir', config.stateDir, async (dir) => {
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+      await assertPrivateDirectory(dir);
+    });
+    for (const root of config.sessionRoots)
+      await checkDirectory('sessionRoot', root, assertNativeDirectory);
+    await checkDirectory('attachmentDir', registryDirectory(config), privateDirectory);
 
     try {
       const { installation } = await resolvePiLaunch(config);
-      record('pi', true, `${installation.command} (${installation.source})`);
+      record('pi', true, `${installation.command} (${installation.version})`);
     } catch (error) {
       record('pi', false, error.code ?? error.message);
     }
 
     if (config.http) {
       try {
-        const http = await loadHttpConfig(configPath);
-        record('http', true, `127.0.0.1:${http.port} (token verified)`);
+        await readHttpToken(config.http.tokenFile);
+        record('http', true, `127.0.0.1:${config.http.port} (token verified)`);
       } catch (error) {
         record('http', false, error.code ?? error.message);
       }
     }
 
-    const settingsFile = path.join(
-      config.piRuntime?.agentDir ?? defaultAgentDir(),
-      'settings.json',
-    );
-    const companionPath = path.join(ROOT, 'src', 'attach-extension.mjs');
+    const agentDir = config.piRuntime?.agentDir ?? defaultAgentDir();
+    const settingsFile = path.join(agentDir, 'settings.json');
     try {
       const settings = JSON.parse(await fs.readFile(settingsFile, 'utf8'));
       const registered =
         Array.isArray(settings.extensions) &&
-        settings.extensions.some((entry) => path.resolve(entry) === companionPath);
+        settings.extensions.some((entry) => path.resolve(agentDir, entry) === companionEntry);
       record(
         'tui-companion',
         registered,
@@ -251,14 +227,6 @@ export async function runDoctor(args = []) {
       );
     } catch {
       record('tui-companion', false, `could not read ${settingsFile} (optional)`, true);
-    }
-
-    const ipcDir = registryDirectory(config);
-    try {
-      await privateDirectory(ipcDir);
-      record('attachmentDir', true, ipcDir);
-    } catch (error) {
-      record('attachmentDir', false, `${ipcDir}: ${error.code ?? error.message}`);
     }
   }
 
@@ -275,8 +243,8 @@ export async function runDoctor(args = []) {
   return { ok, checks };
 }
 
-function forward(script, scriptArgs) {
-  const child = spawn(process.execPath, [path.join(ROOT, 'src', script), ...scriptArgs], {
+function forward(script, [file, ...args]) {
+  const child = spawn(process.execPath, [path.join(src, script), path.resolve(file), ...args], {
     stdio: 'inherit',
   });
   const onSigint = () => child.kill('SIGINT');
@@ -300,7 +268,7 @@ function usage() {
   console.log(`pi-mcp-bridge — MCP bridge for native local Pi sessions
 
 Usage:
-  pi-mcp-bridge init [owner.json] [--project DIR] [--http-port PORT] [--force]
+  pi-mcp-bridge init [owner.json] [--project DIR] [--http-port PORT] [--allow-command] [--allow-delete] [--force]
   pi-mcp-bridge doctor [owner.json] [--json]
   pi-mcp-bridge stdio <owner.json>
   pi-mcp-bridge http <owner.json>
@@ -310,37 +278,21 @@ Usage:
   pi-mcp-bridge reset <owner.json> <session_id> --confirm-local-closed`);
 }
 
-export async function runCli(argv = process.argv.slice(2)) {
-  const [command, ...rest] = argv;
-  switch (command) {
-    case 'init':
-      return initConfig(rest);
-    case 'doctor':
-      return runDoctor(rest);
-    case 'stdio':
-      requireArgs(rest, 1, 'stdio <owner.json>');
-      return forward('server.mjs', rest);
-    case 'http':
-      requireArgs(rest, 1, 'http <owner.json>');
-      return forward('http-server.mjs', rest);
-    case 'proxy':
-      requireArgs(rest, 1, 'proxy <owner.json>');
-      return forward('stdio-proxy.mjs', rest);
-    case 'open':
-      requireArgs(rest, 2, 'open <owner.json> <session_id>');
-      return forward('open.mjs', rest);
-    case 'release':
-    case 'reset':
-      requireArgs(rest, 2, `${command} <owner.json> <session_id>`);
-      return forward('owner-runtime.mjs', [rest[0], command, ...rest.slice(1)]);
-    case '-h':
-    case '--help':
-    case undefined:
-      usage();
-      return;
-    default:
-      throw new Error(`Unknown command: ${command}`);
+const transports = { stdio: 'server.mjs', http: 'http-server.mjs', proxy: 'stdio-proxy.mjs' };
+
+export async function runCli([command, ...args] = process.argv.slice(2)) {
+  if (command === undefined || command === '--help' || command === '-h') return usage();
+  if (command === 'init') return initConfig(args);
+  if (command === 'doctor') return runDoctor(args);
+  if (Object.hasOwn(transports, command)) {
+    requireArgs(args, 1, `${command} <owner.json>`);
+    return forward(transports[command], args);
   }
+  if (!['open', 'release', 'reset'].includes(command))
+    throw new Error(`Unknown command: ${command}`);
+  requireArgs(args, 2, `${command} <owner.json> <session_id>`);
+  if (command === 'open') return forward('open.mjs', args);
+  return forward('owner-runtime.mjs', [args[0], command, ...args.slice(1)]);
 }
 
 if (import.meta.main) {
