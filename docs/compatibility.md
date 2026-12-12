@@ -1,24 +1,12 @@
 # Optional plugin compatibility modules
 
-Configured modules run with the owner's Unix access. Enable
-[Intercom](../integrations/intercom/README.md) to map `intercom_message` inputs or
-[Magic Context](../integrations/magic-context/README.md) for stored summaries
-and project memory. Native reading works without modules.
+Native reading works without modules. Configured modules run with the owner's Unix access.
 
 ## Owner configuration
 
-```json
-{
-  "compatibilityModules": [
-    {
-      "module": "/path/to/pi-mcp-bridge/integrations/intercom/index.mjs",
-      "enabled": true
-    }
-  ]
-}
-```
+See [Magic Context](../integrations/magic-context/README.md) for a complete configuration that adds stored summaries and project memory.
 
-The list defaults to empty. Entries accept an absolute ESM `module` path (file or directory containing `index.mjs`), `enabled` (default true) and module-specific `options` object. External modules need zero imports from Bridge internals. Disabled modules are not imported. Changes require service restart and appear in [`health.restart_required`](configuration.md#request-permission-snapshots). Duplicate paths and active module IDs reject.
+`compatibilityModules` defaults to an empty list. Each entry takes an absolute `module` path (an ESM file or a directory containing `index.mjs`), an optional `enabled` flag (default true) and module-specific `options`. Bridge skips disabled modules and rejects duplicate paths or active module IDs. Changes require a service restart and appear in [`health.restart_required`](configuration.md#request-permission-snapshots).
 
 After restarting, read a session that uses the extension. An applicable
 session reader reports `view:"adapted"` and `reader.id`.
