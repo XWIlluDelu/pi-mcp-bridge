@@ -203,7 +203,7 @@ test('HTTP bounds declared and chunked bodies and accepts ten maximally escaped 
   );
   assert.equal(f.runtime.calls[0].message.length, 100000);
   const batch = await f.call('batch', {
-    operations: Array.from({ length: 10 }, (_, i) => ({
+    operations: Array.from({ length: 10 }, () => ({
       op: 'send',
       args: { session_id: f.id, text },
     })),

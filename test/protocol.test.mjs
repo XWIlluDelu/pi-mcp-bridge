@@ -14,7 +14,6 @@ import {
 } from '../src/mcp/protocol.mjs';
 import { StdioTransport } from '../src/mcp/protocol-stdio.mjs';
 import { publicSchemas } from '../src/mcp/tool-schemas.mjs';
-import { CONTENT_KINDS } from '../src/read/read-schema.mjs';
 import { MAX_IMAGES } from '../src/ops/prompt-input.mjs';
 
 // Every tool call captures its receive-time policy before execution.
