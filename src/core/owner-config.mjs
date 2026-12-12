@@ -30,7 +30,6 @@ const ownerShape = z.strictObject({
   piArgs: z.array(textArgument).optional(),
   piRuntime: z.unknown().optional(),
   compatibilityModules: z.unknown().optional(),
-  herdr: z.boolean().optional(),
 });
 const piRuntimeShape = z.strictObject({
   agentDir: absolutePath.optional(),

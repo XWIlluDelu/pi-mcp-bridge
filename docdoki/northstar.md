@@ -35,7 +35,7 @@ Current explicit decisions:
 
 ### External, zero-coupling integrations
 
-Community Pi extensions (such as memory, context-shaping, or inter-session messaging plugins) must integrate through standalone external ESM modules (`compatibilityModules`) with zero imports from Bridge internals. Multiple non-exclusive session readers compose automatically. Optional process placement such as Herdr remains supported on Linux with silent fallback to direct startup when unavailable.
+Community Pi extensions (such as memory, context-shaping, or inter-session messaging plugins) must integrate through standalone external ESM modules (`compatibilityModules`) with zero imports from Bridge internals. Multiple non-exclusive session readers compose automatically.
 
 ### Pi remains the agent
 

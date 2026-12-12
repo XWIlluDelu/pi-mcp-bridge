@@ -1,9 +1,9 @@
 # Optional plugin compatibility modules
 
 Configured modules run with the owner's Unix access. Enable
-[Intercom](../integrations/intercom/README.md) for its input mapping and Herdr
-environment filter, or [Magic Context](../integrations/magic-context/README.md)
-for stored summaries and project memory. Native reading works without modules.
+[Intercom](../integrations/intercom/README.md) to map `intercom_message` inputs or
+[Magic Context](../integrations/magic-context/README.md) for stored summaries
+and project memory. Native reading works without modules.
 
 ## Owner configuration
 
@@ -40,13 +40,6 @@ through owner IPC; only Bridge imports module code. Invalid descriptors,
 duplicate IDs or overlapping types report `INVALID_READ_ADAPTER`.
 [Reading](reading.md#optional-input-mappings) defines input boundaries and
 source metadata.
-
-The external [Intercom module](../integrations/intercom/README.md) maps
-`intercom_message`. It also uses
-`services.daemonEnvironment.register(filter)` to remove `PI_INTERCOM_*` identity
-variables from Herdr's shared-daemon environment. Each filter mutates a detached
-environment copy and registration returns cleanup. The actual Pi child retains
-its launch environment. Both registrations follow module enablement/lifecycle.
 
 ## Session-specific read routing
 
