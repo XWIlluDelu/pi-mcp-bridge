@@ -135,6 +135,18 @@ test('owned RPC waits for settlement, excludes commands from context and renames
     },
   });
 
+  // Completed prompts and commands can release an idle owner immediately.
+  await f.bridge.pool.resolve(f.session);
+  const browse = { session_id: f.id, content: { system: true } };
+  const live = await f.bridge.read(browse);
+  assert.ok(live.commands.some((cmd) => cmd.name === 'demo'));
+  assert.equal((await f.bridge.read({ ...browse, query: 'demo' })).commands, undefined);
+
+  const renamed = await f.bridge.update_session({ session_id: f.id, name: 'Live Renamed' });
+  assert.equal(renamed.name, 'Live Renamed');
+  const listed = await f.bridge.list_sessions({ session_id: f.id });
+  assert.equal(listed.sessions[0].name, 'Live Renamed');
+
   const sent = await f.bridge.send({
     session_id: f.id,
     text: 'Reply briefly',
@@ -152,20 +164,9 @@ test('owned RPC waits for settlement, excludes commands from context and renames
   });
   assert.equal(cmd.status, 'completed');
   assert.match(cmd.output, /probe-only/);
-  const withCmd = await f.bridge.read({
-    session_id: f.id,
-    content: { command: 1, system: true },
-  });
-  assert.ok(withCmd.commands.some((cmd) => cmd.name === 'demo'));
   const search = await f.bridge.read({ session_id: f.id, query: 'probe-only' });
-  assert.equal(search.commands, undefined);
   const cmdRow = search.items.find((item) => item.type === 'command');
   assert.ok(cmdRow);
   const expanded = await f.bridge.read({ refs: [cmdRow.ref] });
   assert.equal(expanded.items[0].in_model_context, false);
-
-  const renamed = await f.bridge.update_session({ session_id: f.id, name: 'Live Renamed' });
-  assert.equal(renamed.name, 'Live Renamed');
-  const listed = await f.bridge.list_sessions({ session_id: f.id });
-  assert.equal(listed.sessions[0].name, 'Live Renamed');
 });
