@@ -31,6 +31,17 @@ Bridge automatically serves **both** modern stateless MCP and standard initializ
 | ChatGPT / OpenAI Dots                          | `2026-07-28` (`server/discover`)           | HTTP (behind tunnel)        | `session.settled` webhooks + `wait_ms`                        |
 | Claude Desktop / Code / Cursor / Grok / Pi MCP | `2025-11-25` … `2024-11-05` (`initialize`) | stdio, HTTP, or stdio proxy | `send` / `create_session` / `list_sessions` bounded `wait_ms` |
 
+## Upgrading from 0.9.0
+
+Edit your existing `owner.json` before restarting Bridge. Running `init --force` replaces your configuration.
+
+- Remove `herdr` even if it is `false`. The 0.9.0 initializer wrote this key by default. Bridge now starts Pi directly and rejects the old key.
+- If `piArgs` contains `--agent-dir DIR`, move the absolute directory path to `piRuntime.agentDir` and remove both arguments.
+- If you use [optional adapters](docs/compatibility.md#owner-configuration), install them outside the Bridge package and update `compatibilityModules`. Replace or disable the old Intercom adapter. Custom modules must drop `services.daemonEnvironment`.
+- If you use the TUI companion, point Pi at the new `src/attach-extension.mjs` and reload when idle. [SDK and RPC hosts](docs/runtime.md#host-model-setter) need `getSupportedThinkingLevels` for prompts with an explicit thinking level.
+
+Run `pi-mcp-bridge doctor /path/to/owner.json` and restart Bridge. In scripts, put the config path before flags and pass boolean flags without values.
+
 ## Quick start (Linux & macOS)
 
 Requires **Linux or macOS**, **Node.js 22.19+**, and an existing [Pi](https://github.com/earendil-works/pi) installation (npm or official managed installer).
