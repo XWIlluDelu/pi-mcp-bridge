@@ -12,8 +12,6 @@ import {
 } from './fixtures/read-pages.mjs';
 
 import { prepareContextRead as prepareNativeContext } from '../src/read/context-read.mjs';
-import { CompatibilityServices } from '../src/compat/compatibility-services.mjs';
-import intercomModule from '../integrations/intercom/index.mjs';
 
 const call = (id) => ({
   type: 'toolCall',
@@ -373,9 +371,7 @@ test('selection does not serialize deliberately omitted tool-result payloads', (
   assert.equal(rendered.omissions.tool, 1);
 });
 
-const services = new CompatibilityServices();
-await intercomModule.start({ id: intercomModule.id, services, onStop() {} });
-const [intercom] = services.readInputs.snapshot();
+const inputMapping = { id: 'fixture', inputCustomTypes: ['fixture-input'] };
 const custom = (id, parentId, customType, content = id) => ({
   type: 'custom_message',
   id,
@@ -385,32 +381,26 @@ const custom = (id, parentId, customType, content = id) => ({
   display: true,
   timestamp: '2026-01-01T00:00:00Z',
 });
-const prepare = (entries, args = {}, readAdapters = [intercom]) =>
+const prepare = (entries, args = {}, readAdapters = [inputMapping]) =>
   prepareNativeContext({ entries }, { session_id: 'fixture', ...args }, { ...sdk, readAdapters });
 
-test('intercom inputs use native prompt selectors without rewriting message roles, payloads or state', () => {
+test('mapped inputs preserve native roles, payloads and state', () => {
   const entries = [
     msg('u', null, 'user', 'human'),
     msg('a', 'u', 'assistant', [text('human answer')]),
   ];
   for (let n = 0; n < 4; n++) {
-    entries.push(custom('i' + n, entries.at(-1).id, 'intercom_message'));
+    entries.push(custom('i' + n, entries.at(-1).id, 'fixture-input'));
     entries.push(msg('a' + n, 'i' + n, 'assistant', [text('answer-' + n)]));
   }
-  const details = {
-    from: { id: 'sender', name: 'Reviewer' },
-    message: {
-      content: { text: 'i3', attachments: [{ type: 'file', name: 'note', content: 'ATTACHMENT' }] },
-    },
-    bodyText: 'i3',
-  };
+  const details = { attachments: [{ name: 'note', content: 'ATTACHMENT' }] };
   entries.find((e) => e.id === 'i3').details = details;
   entries.push(custom('notice', 'a3', 'other-extension', 'not an input'));
   entries.push({
     type: 'custom',
     id: 'state',
     parentId: 'notice',
-    customType: 'intercom_message',
+    customType: 'fixture-input',
     data: { privateState: true },
   });
   const before = structuredClone(entries);
@@ -423,7 +413,7 @@ test('intercom inputs use native prompt selectors without rewriting message role
   assert.equal(input.type, 'prompt');
   assert.equal(input.prompt_id, 'i3');
   assert.equal(input.message.role, 'custom');
-  assert.equal(input.source.read_adapter, 'pi-intercom');
+  assert.equal(input.source.read_adapter, inputMapping.id);
   assert.deepEqual(input.message.details, details);
   assert.equal(latest.units[1].prompt_id, 'i3');
   assert.equal(latest.omissions.input, 4);
@@ -436,9 +426,9 @@ test('intercom inputs use native prompt selectors without rewriting message role
 
 test('custom input mappings retain native context edits, branch boundaries and tool pairing', () => {
   const entries = [
-    custom('i1', null, 'intercom_message', 'first input'),
+    custom('i1', null, 'fixture-input', 'first input'),
     msg('call', 'i1', 'assistant', [{ type: 'toolCall', id: 'c', name: 'read', arguments: {} }]),
-    custom('i2', 'call', 'intercom_message', 'HIDDEN_INPUT'),
+    custom('i2', 'call', 'fixture-input', 'HIDDEN_INPUT'),
     msg('result', 'i2', 'toolResult', [text('result')], { toolCallId: 'c' }),
     msg('answer', 'result', 'assistant', [text('latest answer')]),
     { type: 'context_edit', id: 'hide', parentId: 'answer', targetId: 'i2', replacement: null },
@@ -452,7 +442,7 @@ test('custom input mappings retain native context edits, branch boundaries and t
   assert.equal(boundary.synthetic, true);
   assert.equal(boundary.reason, 'hidden_input');
   assert.equal(boundary.message.role, 'custom');
-  assert.equal(boundary.source.read_adapter, intercom.id);
+  assert.equal(boundary.source.read_adapter, inputMapping.id);
   assert.equal(latest.units[1].prompt_id, boundary.prompt_id);
   assert.doesNotMatch(JSON.stringify(latest), /HIDDEN_INPUT/);
   const full = prepare(entries, { range: { recent: -1 }, content: { tool: -1 } });
