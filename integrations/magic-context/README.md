@@ -1,15 +1,14 @@
 # Magic Context reader
 
-This standalone, zero-dependency optional reader uses only Node.js built-ins
-(including `node:sqlite`, with zero imports from Bridge internals) to read Magic
-Context's stored summaries and memories. Configure its module (file or directory
-path) and database explicitly:
+Copy `index.mjs` to a stable directory outside the Bridge installation.
+Set its absolute path and the database path in `owner.json`, then restart
+Bridge. To update, replace the module file and restart Bridge.
 
 ```json
 {
   "compatibilityModules": [
     {
-      "module": "/absolute/path/to/pi-mcp-bridge/integrations/magic-context/index.mjs",
+      "module": "/absolute/path/to/adapters/magic-context/index.mjs",
       "options": {
         "database": "/absolute/path/to/magic-context/context.db"
       }
@@ -95,11 +94,10 @@ substitutes another source on failure.
 ## Validation
 
 ```sh
-node --test integrations/magic-context/index.test.mjs
+node --test index.test.mjs
 ```
 
-The tests use isolated SQLite fixtures and native Pi projection; they do not read
-the user's actual memory database.
+Run from this directory with Node.js 22.19+ and Git. The tests use temporary SQLite databases and require neither Pi nor Bridge.
 
 Source basis: [Magic Context 0.49.20](https://github.com/cortexkit/magic-context/tree/08d2615c2aff05fd62823c195ab0ffd479d7a8e5),
 especially `packages/plugin/src/features/magic-context/compartment-storage.ts`,

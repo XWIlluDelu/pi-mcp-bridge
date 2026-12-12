@@ -42,7 +42,8 @@ async function fixture(t) {
     },
   });
   const store = path.join(f.dir, 'memory.json');
-  await fs.writeFile(store, JSON.stringify([{ id: 'memory', kind: 'memory', text: body }]));
+  const source = { source_entry_id: 'u', source_relation: 'history_leaf' };
+  await fs.writeFile(store, JSON.stringify([{ id: 'memory', kind: 'memory', text: body, source }]));
   await append(f.session, [
     message('u', null, 'user', 'NATIVE_INPUT'),
     message('a', 'u', 'assistant', [text('NATIVE_ANSWER')]),
@@ -134,8 +135,11 @@ test('a reader capture survives store changes and later pages reauthorize', asyn
   const overview = await f.bridge.read({ session_id: f.id, max_bytes: 4096 });
   assert.equal(overview.reader.id, 'fixture-memory');
   const memory = overview.items.find((item) => item.type === 'memory');
-  const native = await f.bridge.read({ session_id: f.id, view: 'session' });
-  assert.match(JSON.stringify(native.items), /NATIVE_ANSWER/);
+  const link = memory.related.find((item) => item.relation === 'source_context');
+  const native = await f.bridge.read({ refs: [link.ref] });
+  assert.equal(native.view, 'session');
+  assert.match(JSON.stringify(native.items), /NATIVE_INPUT/);
+  assert.doesNotMatch(JSON.stringify(native.items), /NATIVE_ANSWER/);
   await fs.writeFile(f.store, 'invalid-json');
   const expanded = await f.bridge.read({ refs: [memory.ref], max_bytes: 4096 });
   assert.match(JSON.stringify(expanded.items), /MEMORY_CONTEXT/);

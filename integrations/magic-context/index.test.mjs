@@ -2,13 +2,10 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { contextSelection } from '../../src/read/read-schema.mjs';
-import { append, message, text } from '../../test/fixtures/native-history.mjs';
-import { nativeOwner } from '../../test/fixtures/native-owner.mjs';
-import { shortTempDir } from '../../test/fixtures/temp-dir.mjs';
 import { createMagicContextReader } from './index.mjs';
 
 // Storage fields are based on MC 0.49.20; migration numbers are not a read contract.
@@ -29,25 +26,21 @@ const schema = `
   );
 `;
 
-const directoryId = (cwd) => `dir:${createHash('md5').update(cwd).digest('hex').slice(0, 12)}`;
-
-async function fixture(t) {
-  const directory = await shortTempDir('bridge-mc-');
+async function fixture(t, relations = {}) {
+  const directory = await fs.mkdtemp(path.join(tmpdir(), 'bridge-mc-'));
   const cwd = path.join(directory, 'project');
   await fs.mkdir(cwd);
   const database = path.join(directory, 'context.db');
   const db = new DatabaseSync(database);
   db.exec(schema);
-  const identity = directoryId(cwd);
+  const identity = `dir:${createHash('md5').update(cwd).digest('hex').slice(0, 12)}`;
   const context = {
     session: { id: 'ps_public', native_id: 'native-public', cwd },
     owner: { available: false, commands: [], tools: [] },
     request: {},
-    selection: contextSelection(),
-    nativeRead: async ({ entry_ids } = {}) => ({
-      units: [],
-      leaf_id: null,
-      entry_relations: Object.fromEntries((entry_ids ?? []).map((id) => [id, 'unknown'])),
+    selection: { content: { summary: -1, memory: -1 } },
+    nativeRead: async ({ entry_ids }) => ({
+      entry_relations: Object.fromEntries(entry_ids.map((id) => [id, relations[id] ?? 'unknown'])),
     }),
   };
   db.prepare('INSERT INTO session_projects VALUES(?,?,?)').run('native-public', 'pi', identity);
@@ -207,10 +200,7 @@ test('stored summaries use existing MC tiers and source relationships without da
   const before = await fs.readFile(f.database);
   const reader = createMagicContextReader({ database: f.database });
   assert.equal(await reader.matches(f.context), true);
-  const result = await reader.read({
-    ...f.context,
-    selection: contextSelection({ content: { summary: -1, memory: -1 } }),
-  });
+  const result = await reader.read(f.context);
   assert.equal(result.native, true);
   assert.deepEqual(
     result.items.map((item) => item.id),
@@ -243,45 +233,30 @@ test('stored summaries use existing MC tiers and source relationships without da
 });
 
 test('filter by branch before limiting and link only verified native history', async (t) => {
-  const f = await fixture(t);
-  const { bridge, id, session } = await nativeOwner(t, {
-    configure({ config }) {
-      config.compatibilityModules = [
-        { module: import.meta.dirname, options: { database: f.database } },
-      ];
-    },
+  const relations = {
+    root: 'on_branch',
+    current: 'on_branch',
+    missing: 'unknown',
+    old: 'off_branch',
+  };
+  const f = await fixture(t, relations);
+  const reader = createMagicContextReader({ database: f.database });
+  for (const [i, end] of Object.keys(relations).entries())
+    f.compartment({ id: i + 1, sequence: i, end_message_id: end });
+  const recent = await reader.read({
+    ...f.context,
+    selection: { content: { summary: 2, memory: 0 } },
   });
-  await append(session, [
-    message('root', null, 'user', 'Choose storage'),
-    message('old', 'root', 'assistant', [text('MongoDB selected')]),
-    message('current', 'root', 'assistant', [text('PostgreSQL selected')]),
-  ]);
-  f.db
-    .prepare('UPDATE session_projects SET project_path=?, session_id=?')
-    .run(directoryId(session.cwd), session.header.id);
-  for (const [i, end] of ['root', 'current', 'missing', 'old'].entries()) {
-    f.compartment({ session_id: session.header.id, id: i + 1, sequence: i, end_message_id: end });
-  }
-  const recent = await bridge.read({ session_id: id });
-  assert.deepEqual(recent.reader.coverage[0], {
-    type: 'summary',
-    selected: 2,
-    total: 4,
-    excluded: 1,
-  });
-  const summaries = recent.items.filter((item) => item.type === 'summary');
+  assert.deepEqual(recent.coverage[0], { type: 'summary', selected: 2, total: 4, excluded: 1 });
   assert.deepEqual(
-    summaries.map((item) => item.branch_relation),
-    ['on_branch', 'unknown'],
+    recent.items.map((item) => item.source.mc_end_message_id),
+    ['current', 'missing'],
   );
-  assert.ok(!summaries[1].related?.some((link) => link.relation === 'source_context'));
-  const full = await bridge.read({ session_id: id, content: { summary: -1 } });
+  assert.equal(recent.items[1].source.source_entry_id, undefined);
+  const full = await reader.read(f.context);
   const old = full.items.find((item) => item.branch_relation === 'off_branch');
-  const source = old.related.find((link) => link.relation === 'source_context');
-  const history = await bridge.read({ refs: [source.ref] });
-  assert.equal(history.view, 'session');
-  assert.match(JSON.stringify(history.items), /MongoDB/);
-  assert.doesNotMatch(JSON.stringify(history.items), /PostgreSQL/);
+  assert.equal(old.source.source_entry_id, 'old');
+  assert.equal(old.source.source_relation, 'history_leaf');
 });
 
 test('limited memory reads see committed priorities and count all eligible rows', async (t) => {
@@ -295,7 +270,7 @@ test('limited memory reads see committed priorities and count all eligible rows'
   const read = (memory) =>
     reader.read({
       ...f.context,
-      selection: contextSelection({ content: { summary: 0, memory } }),
+      selection: { content: { summary: 0, memory } },
     });
   const first = await read(1);
   f.db.exec('UPDATE memories SET importance=95 WHERE id=2');
