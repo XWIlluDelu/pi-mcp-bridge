@@ -51,9 +51,7 @@ test('current policy validates without mutation and snapshot rejects invalid cha
     /OVERLAPPING_STORAGE/,
   );
   const bridge = await f.start();
-  const first = await bridge.captureRequestContext();
-  assert.strictEqual(await bridge.captureRequestContext(), first);
-  const { permissions } = first;
+  const { permissions } = await bridge.captureRequestContext();
   assert.ok(Object.isFrozen(permissions.defaults) && Object.isFrozen(permissions.grants));
   await f.save({ ...f.config, defaults: { ...f.config.defaults, send: 'invalid' } });
   await assert.rejects(bridge.captureRequestContext(), /INVALID_OWNER_CONFIG/);

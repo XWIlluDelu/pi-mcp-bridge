@@ -103,6 +103,8 @@ async function listSessions(bridge, args = {}, { requestContext }) {
   for (const [index, session] of page.entries()) {
     if (title && index && page[index + 3]) pending.push(observe(page[index + 3]));
     const observed = await pending.shift();
+    // A wait can outlive the writer and the file revision used for the title and filters.
+    if (observed.waited) return listSessions(bridge, { ...args, wait_ms: 0 }, { requestContext });
     const name = Object.hasOwn(observed, 'name')
       ? observed.name
       : await savedSessionName(session, bridge.titleCache).catch(() => null);

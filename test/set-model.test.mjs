@@ -1,45 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { fixture, until, choice, releasedEntries } from './fixtures/model-runtime.mjs';
 import { pngImage } from './fixtures/image-input.mjs';
 import { ackTimeout } from './fixtures/ack-timeout.mjs';
 import { nativeRpc } from './fixtures/native-rpc.mjs';
 
-const exists = (file) =>
-  fs.stat(file).then(
-    () => true,
-    () => false,
-  );
+const visionHigh = { model: choice('vision'), thinking_level: 'high' };
 
-test('standalone selection updates a busy native RPC without aborting its captured provider call', async (t) => {
+test('waiting without read permission allows follow-ups and model changes but withholds the reply', async (t) => {
   const f = await fixture(t),
     { bridge, id } = f;
   const defaults = await fs.readFile(f.settings, 'utf8');
-  assert.equal((await bridge.send({ session_id: id, text: 'HOLD_MODEL' })).status, 'started');
-  await until(() => exists(f.gate + '.provider-start'));
+  f.config.grants[0].read = false;
+  await fs.writeFile(f.configFile, JSON.stringify(f.config));
+  const pending = bridge.send({ session_id: id, text: 'HOLD_MODEL', wait_ms: 5000 });
+  await until(() => existsSync(f.gate + '.provider-start'));
   const runtime = bridge.pool.get(id);
-  assert.deepEqual(
-    await bridge.update_session({
-      session_id: id,
-      model: choice('vision'),
-      thinking_level: 'high',
-    }),
-    { model: choice('vision'), thinking_level: 'high' },
-  );
+  assert.deepEqual(await bridge.update_session({ session_id: id, ...visionHigh }), visionHigh);
   assert.equal((await runtime.state()).isStreaming, true);
-  assert.equal(await exists(f.gate + '.provider-aborted'), false);
-  assert.equal(
-    (
-      await bridge.send({
-        session_id: id,
-        text: 'NEXT_PROVIDER_CALL',
-        mode: 'follow_up',
-      })
-    ).status,
-    'queued',
-  );
+  assert.equal(existsSync(f.gate + '.provider-aborted'), false);
+  const next = await bridge.send({ session_id: id, text: 'NEXT_PROVIDER_CALL', mode: 'follow_up' });
+  assert.equal(next.status, 'queued');
   await fs.writeFile(f.gate, 'go');
+  const sent = await pending;
+  assert.equal(sent.status, 'started');
+  assert.equal(sent.settled, true);
+  assert.ok(!('result' in sent || 'leaf_id' in sent));
   const entries = await releasedEntries(bridge, id);
   const replies = entries
     .filter((e) => e.message?.role === 'assistant')
@@ -62,11 +50,7 @@ test('a timed-out native setter remains fenced until its exact ACK and never app
   ackTimeout(t, ['set_model']);
   await fs.writeFile(f.gate + '.hold-selection', 'hold');
   await assert.rejects(
-    bridge.update_session({
-      session_id: id,
-      model: choice('vision'),
-      thinking_level: 'high',
-    }),
+    bridge.update_session({ session_id: id, ...visionHigh }),
     (e) => e.message === 'ACK_TIMEOUT' && e.uncertain === true,
   );
   assert.ok(runtime.hasPendingCommand('set_model'));
@@ -93,16 +77,9 @@ test('native selection remains available during unresolved prompt preflight and 
     stopRelease = Promise.withResolvers();
   let stopping;
   try {
-    await until(() => exists(f.gate + '.preflight-start'));
+    await until(() => existsSync(f.gate + '.preflight-start'));
     assert.ok(runtime.hasPendingCommand('prompt'));
-    assert.deepEqual(
-      await bridge.update_session({
-        session_id: id,
-        model: choice('vision'),
-        thinking_level: 'high',
-      }),
-      { model: choice('vision'), thinking_level: 'high' },
-    );
+    assert.deepEqual(await bridge.update_session({ session_id: id, ...visionHigh }), visionHigh);
     assert.ok(
       runtime.hasPendingCommand('prompt'),
       'Setter does not settle or abort the pending prompt',
@@ -156,14 +133,7 @@ test('cold setters return native thinking adjustment, produce no prompt and rele
   });
   let entries = await releasedEntries(bridge, id);
   assert.equal(entries.filter((e) => e.message).length, 0);
-  assert.deepEqual(
-    await bridge.update_session({
-      session_id: id,
-      model: choice('vision'),
-      thinking_level: 'high',
-    }),
-    { model: choice('vision'), thinking_level: 'high' },
-  );
+  assert.deepEqual(await bridge.update_session({ session_id: id, ...visionHigh }), visionHigh);
   entries = await releasedEntries(bridge, id);
   assert.equal(entries.filter((e) => e.message).length, 0);
   assert.equal(await fs.readFile(f.settings, 'utf8'), defaults);
@@ -243,8 +213,7 @@ test(
     const result = await f.bridge.send({
       session_id: f.id,
       text: 'NEVER_DISPATCH',
-      model: choice('vision'),
-      thinking_level: 'high',
+      ...visionHigh,
     });
     assert.equal(result.status, 'rejected', JSON.stringify(result));
     assert.equal(result.reason, 'MODEL_SELECTION_CHANGED');
@@ -274,7 +243,7 @@ test('companion checks prompt effort before switching models and lets standalone
   const result = await send(choice('vision'));
   assert.equal(result.status, 'dispatched');
   assert.equal(result.admission, 'unobservable');
-  assert.deepEqual(result.model_selection, { model: choice('vision'), thinking_level: 'high' });
+  assert.deepEqual(result.model_selection, visionHigh);
   await until(async () => !(await client.getState()).isStreaming);
   assert.equal((await send(choice('alpha'))).reason, 'THINKING_LEVEL_UNSUPPORTED');
   const state = await client.getState();
