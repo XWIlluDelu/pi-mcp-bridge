@@ -3,12 +3,7 @@ import { releasedEntries } from './fixtures/model-runtime.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import {
-  imagesSchema,
-  promptInput,
-  MAX_IMAGE_BYTES,
-  MAX_IMAGES,
-} from '../src/ops/prompt-input.mjs';
+import { imagesSchema, MAX_IMAGE_BYTES, MAX_IMAGES } from '../src/ops/prompt-input.mjs';
 import { publicSchemas } from '../src/mcp/tool-schemas.mjs';
 import { toolDefinitions } from '../src/mcp/protocol.mjs';
 
@@ -22,12 +17,12 @@ const lastText = (entries) =>
 
 test('image schemas expose native blocks and reject malformed, mislabeled and oversized data', () => {
   const image = pngImage();
+  assert.equal(publicSchemas.send.safeParse({ session_id: 'session' }).success, false);
   for (const tool of ['send', 'create_session']) {
     const identity = tool === 'send' ? { session_id: 'session' } : { project: '/project' };
     assert.ok(publicSchemas[tool].safeParse({ ...identity, images: [image] }).success);
     assert.ok(toolDefinitions().find((t) => t.name === tool).inputSchema.properties.images);
   }
-  assert.equal(promptInput({}), undefined);
   for (const count of [1, MAX_IMAGES])
     assert.equal(imagesSchema.safeParse(Array(count).fill(image)).success, true);
   const invalid = [

@@ -350,7 +350,9 @@ export class Bridge {
         : run();
     });
     try {
-      return await mutation.work;
+      const result = await mutation.work;
+      if (mutation.settlement) Object.assign(result.send ?? result, await mutation.settlement);
+      return result;
     } finally {
       this.mutations.delete(mutation);
       if (releaseCandidate) {
@@ -362,15 +364,19 @@ export class Bridge {
   notifySettled(sessionId, occurrence) {
     for (const finish of this.settlementWaiters.get(sessionId) ?? []) finish(occurrence);
   }
-  async waitForSettlement(sessionId, waitMs, { runtime, baselineSequence }) {
+  async waitForSettlement(sessionId, waitMs, { runtime, baselineSequence, poll }) {
     if (this.closing) return null;
     if (!runtime.attached && runtime.settlementSequence > baselineSequence)
       return { settled: true };
     return new Promise((resolve) => {
       let waiters = this.settlementWaiters.get(sessionId);
       if (!waiters) this.settlementWaiters.set(sessionId, (waiters = new Set()));
+      const owner = runtime.record ?? runtime.ownerRecord;
       let pollTimer;
       const finish = (occurrence) => {
+        const generation = occurrence?.generation;
+        if (generation && generation !== owner?.generation && generation !== runtime.generation)
+          return;
         if (!waiters.delete(finish)) return;
         clearTimeout(timer);
         clearTimeout(pollTimer);
@@ -380,7 +386,7 @@ export class Bridge {
       waiters.add(finish);
       const timer = setTimeout(finish, waitMs, null).unref();
       // A polled idle state carries no information about how the run ended.
-      if (!this.events.supports(runtime)) {
+      if (poll || !this.events.supports(runtime)) {
         pollTimer = setTimeout(async () => {
           try {
             const { status } = await runtime.idleSnapshot();

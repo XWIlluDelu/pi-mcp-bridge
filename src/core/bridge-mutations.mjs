@@ -3,7 +3,7 @@ import { compactReceipt, nativeCompactReason } from '../ops/compact.mjs';
 import { permitted } from './permissions.mjs';
 import { prepareSession, persistSession, sessionNameEntry } from '../ops/create-session.mjs';
 import { hasModelSettings } from '../ops/models.mjs';
-import { promptInput } from '../ops/prompt-input.mjs';
+import { hasPrompt } from '../ops/prompt-input.mjs';
 import { READ_CONTRACT } from '../read/context-read.mjs';
 import {
   fileRevision,
@@ -24,13 +24,10 @@ function rejected(bridge, error) {
   return { status: error.uncertain ? 'unknown' : 'rejected', reason: bridge.safeReason(error) };
 }
 
-async function submit(
-  bridge,
-  target,
-  operation,
-  input,
-  { requestContext, checkInput, markForAutoRelease, waitMs },
-) {
+async function sendPrompt(bridge, args, admission, operation = 'send') {
+  const { requestContext, checkInput, markForAutoRelease, mutation } = admission;
+  let { target } = admission;
+  const { text, images, model, thinking_level, mode = 'steer' } = args;
   const submissionId = bridge.submissions.start(target.id, operation);
   const selection = {};
   const record = (receipt) => bridge.submissions.update(submissionId, receipt) ?? receipt;
@@ -46,36 +43,33 @@ async function submit(
     checkInput();
     if (operation === 'create' && runtime.attached) throw new Error('RUNTIME_SESSION_CHANGED');
     baselineSequence = runtime.settlementSequence;
-    receipt = await runtime.submitPrompt(input, {
-      submissionId,
-      selection,
-      authorize: checkInput,
-      onAdmitted: () => markForAutoRelease(runtime),
-      onLate: record,
-    });
+    receipt = await runtime.submitPrompt(
+      { text, images, model, thinking_level, mode },
+      {
+        submissionId,
+        selection,
+        authorize: checkInput,
+        onAdmitted: () => markForAutoRelease(runtime),
+        onLate: record,
+      },
+    );
   } catch (error) {
     receipt = rejected(bridge, error);
   }
   const base = { ...selection, ...record(receipt), submission_id: submissionId };
-  if (waitMs > 0) {
-    if (base.status === 'handled') return { ...base, settled: true };
-    if (['started', 'queued', 'dispatched'].includes(base.status)) {
-      const settled = await bridge.waitForSettlement(target.id, waitMs, {
-        runtime,
-        baselineSequence,
-      });
-      if (settled) {
-        return {
-          ...base,
-          settled: true,
-          ...(typeof settled.aborted === 'boolean' ? { aborted: settled.aborted } : {}),
-          ...(settled.leafId !== undefined ? { leaf_id: settled.leafId } : {}),
-          ...(settled.result ? { result: settled.result } : {}),
-        };
-      }
-      return { ...base, settled: false };
-    }
-  }
+  if (!args.wait_ms) return base;
+  if (base.status === 'handled') return { ...base, settled: true };
+  if (!['started', 'queued', 'dispatched'].includes(base.status)) return base;
+  // Register before releasing the work lane. A settlement can include other users' input.
+  const read = permitted(requestContext.permissions, 'read', target);
+  mutation.settlement = bridge
+    .waitForSettlement(target.id, args.wait_ms, { runtime, baselineSequence })
+    .then((event) => ({
+      settled: Boolean(event),
+      ...(event?.aborted !== undefined && { aborted: event.aborted }),
+      ...(read && event?.leafId !== undefined && { leaf_id: event.leafId }),
+      ...(read && event?.result && { result: event.result }),
+    }));
   return base;
 }
 
@@ -188,16 +182,6 @@ async function updateSession(bridge, args, { target, requestContext, markForAuto
   return { ...actual, ...renamed };
 }
 
-function sendPrompt(bridge, args, admission) {
-  return submit(
-    bridge,
-    admission.target,
-    'send',
-    { ...promptInput(args), mode: args.mode ?? 'steer' },
-    { ...admission, waitMs: args.wait_ms },
-  );
-}
-
 // Bash and Stop report a partial native result if their final reply is lost.
 async function inlineExecution(bridge, run) {
   let generation;
@@ -263,11 +247,8 @@ async function createSession(bridge, args, admission) {
   const { requestContext, mutation, checkInput } = admission;
   const folder = requestContext.scope.folders.find((folder) => folder.path === args.project);
   if (!folder || !permitted(requestContext.permissions, 'create', { cwd: folder.path }))
-    return {
-      status: 'rejected',
-      reason: 'NOT_FOUND_OR_DENIED',
-    };
-  const input = promptInput(args);
+    return { status: 'rejected', reason: 'NOT_FOUND_OR_DENIED' };
+  const input = hasPrompt(args);
   let child,
     created = false;
   try {
@@ -312,12 +293,11 @@ async function createSession(bridge, args, admission) {
       created = true;
       bridge.sessionFiles.set(child.id, child.file);
       if (!input) return { status: 'created', created, session_id: child.id };
-      const { submission_id, ...send } = await submit(
+      const { submission_id, ...send } = await sendPrompt(
         bridge,
-        child,
+        args,
+        { ...admission, target: child },
         'create',
-        { ...input, mode: 'steer' },
-        { ...admission, waitMs: args.wait_ms },
       );
       return { status: send.status, created, session_id: child.id, submission_id, send };
     });
