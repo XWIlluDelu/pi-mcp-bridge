@@ -238,7 +238,7 @@ export function toolFailure(error) {
     ...(error?.uncertain
       ? {
           uncertain: true,
-          recovery: 'OUTCOME_UNKNOWN; inspect list/read. Do not automatically resubmit.',
+          recovery: 'OUTCOME_UNKNOWN; inspect list_sessions/read. Do not automatically resubmit.',
         }
       : {}),
   };

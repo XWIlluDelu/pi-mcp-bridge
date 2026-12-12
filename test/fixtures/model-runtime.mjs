@@ -65,14 +65,3 @@ export async function fixture(
     settings: path.join(f.config.piRuntime.agentDir, 'settings.json'),
   };
 }
-export async function idle(runtime) {
-  await until(async () => {
-    const s = await runtime.state();
-    return (
-      !s.isStreaming &&
-      !s.isCompacting &&
-      s.pendingMessageCount === 0 &&
-      runtime.settlementSequence >= runtime.requiredSettlementSequence
-    );
-  });
-}

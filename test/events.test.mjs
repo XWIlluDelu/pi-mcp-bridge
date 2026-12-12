@@ -11,7 +11,7 @@ import { reserveOwner, updateOwner, releaseOwner } from '../src/runtime/attachme
 import { SettledObserver } from '../src/events/settled-observer.mjs';
 import { hash } from '../src/core/storage.mjs';
 
-import { dispatchModern } from '../src/mcp/protocol.mjs';
+import { dispatchMcp } from '../src/mcp/protocol.mjs';
 import { savedSession } from './fixtures/saved-session.mjs';
 import { denyAllPermissions } from './fixtures/permissions.mjs';
 import { SessionManager, fauxAssistantMessage } from './fixtures/pi.mjs';
@@ -52,7 +52,7 @@ async function fixture(t, eventOptions = { retryDelays: [0, 0] }) {
   };
   wire();
   const call = async (method, params = {}, options) =>
-    dispatchModern(bridge, mcpRequest(method, params), options);
+    dispatchMcp(bridge, mcpRequest(method, params), options);
   const settle = async (target = session) => {
     bridge.events.observe(target, {
       timestamp: new Date(now).toISOString(),

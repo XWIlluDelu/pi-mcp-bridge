@@ -56,7 +56,7 @@ export function createStdioProxy({
       } catch {
         return rpcError(id, -32000, 'BRIDGE_CONNECTION_LOST', {
           recovery:
-            'OUTCOME_UNKNOWN; no automatic replay was attempted. Inspect list/read before deciding whether to submit again.',
+            'OUTCOME_UNKNOWN; no automatic replay was attempted. Inspect list_sessions/read before deciding whether to submit again.',
         });
       }
     },
