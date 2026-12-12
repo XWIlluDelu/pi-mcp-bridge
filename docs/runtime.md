@@ -270,9 +270,9 @@ captured process identity permits termination after launch before readiness.
 Dedicated writer termination checks the current binding under the registry mutex
 before each signal. It sends SIGTERM and escalates after `attachmentExitTimeoutMs`
 (default 5 seconds). Exit waits occur outside the mutex. Changed identity or
-another session sharing the PID prevents termination. Bridge-created Herdr
-scopes also reap remaining worker/tool descendants. A failed move preserves a
-cold-resume pause; a completed move clears it even if durability is uncertain.
+another session sharing the PID prevents termination. Bridge signals only the
+verified writer. A failed move preserves a cold-resume pause. A completed move
+clears it even if durability is uncertain.
 
 For a shared host, session-local release closes admission, invokes optional
 `cancel()` (or `stop` for active bash), drains preparation and inline output,

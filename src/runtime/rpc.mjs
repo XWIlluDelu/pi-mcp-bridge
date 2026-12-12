@@ -3,8 +3,6 @@ import { ifMissing } from '../core/storage.mjs';
 import fs from 'node:fs/promises';
 import { resolvePiLaunch, loadPiSdk, loadPiAi } from './pi-installation.mjs';
 import { spawn } from 'node:child_process';
-import { findHerdr } from './herdr-control.mjs';
-import { HerdrRpcTransport, prepareHerdr } from './herdr-rpc-transport.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readLfLines } from '../core/lf-lines.mjs';
 import { nativeBusy, pendingMessages, ownerProtocol } from './attachment-protocol.mjs';
@@ -92,10 +90,10 @@ export class PiRpc {
       // Recheck at the actual launch boundary: content preflight and owner
       // reservation may have taken time since the operation was admitted.
       await validateExecutionCwd(this.session.cwd);
-      // Native environment/settings by default; only owner-selected overrides apply.
-      const launch = {
-        command: installation.command,
-        args: [
+      signal?.throwIfAborted();
+      this.child = spawn(
+        installation.command,
+        [
           '-e',
           fileURLToPath(new URL('./rpc-observer.mjs', import.meta.url)),
           '--mode',
@@ -105,33 +103,8 @@ export class PiRpc {
           ...toolArgs,
           ...(this.config.piArgs ?? []),
         ],
-        cwd: this.session.cwd,
-        env,
-      };
-      const herdr = this.config.herdr ? await findHerdr() : null;
-      signal?.throwIfAborted();
-      let herdrControl = null;
-      if (herdr) {
-        try {
-          herdrControl = await prepareHerdr(herdr, {
-            signal,
-            daemonEnvironment: this.compatibility?.daemonEnvironment.apply(process.env),
-          });
-        } catch (error) {
-          signal?.throwIfAborted();
-          // Herdr placement failed before any pane or Pi worker was created;
-          // silently fall back to direct spawn so core Pi sessions keep working.
-          diagnostics.emit('runtime.herdr_fallback', { code: error.code ?? error.message });
-        }
-      }
-      signal?.throwIfAborted();
-      this.child = herdrControl
-        ? new HerdrRpcTransport(herdrControl, launch, { signal })
-        : spawn(launch.command, launch.args, {
-            cwd: launch.cwd,
-            env: launch.env,
-            stdio: ['pipe', 'pipe', 'pipe'],
-          });
+        { cwd: this.session.cwd, env },
+      );
       this.alive = true;
       const runtimeLog = diagnostics.capture();
       this.observeExit(runtimeLog); // Install before the first asynchronous owner/readiness check.
@@ -155,7 +128,6 @@ export class PiRpc {
         }
         this.receiveResponse(event, generation);
       });
-      await this.child.ready;
       if (this.child.pid) this.childIdentity = await processIdentity(this.child.pid);
       const owner = this.childIdentity;
       if (!owner) throw new OwnerFailure('RUNTIME_START_FAILED');
@@ -177,18 +149,12 @@ export class PiRpc {
         throw error;
       }
       this.launchSettled.resolve();
-      if (!this.child.pid || (this.child.abortStartup && !this.childIdentity)) {
-        if (this.child.abortStartup) await this.child.abortStartup();
+      if (!this.child.pid) {
         this.alive = false;
         this.exited = true;
       }
       await this.stop();
-      throw (
-        this.startFailure ??
-        new OwnerFailure(
-          error.message?.startsWith('HERDR_') ? error.message : 'RUNTIME_START_FAILED',
-        )
-      );
+      throw this.startFailure ?? new OwnerFailure('RUNTIME_START_FAILED');
     } finally {
       this.launchSettled.resolve();
     }
@@ -748,28 +714,17 @@ export class PiRpc {
     }
   }
   observeExit(log = diagnostics.capture()) {
-    if (this.exitObservation?.child === this.child) return this.exitObservation;
-    const observation = { child: this.child };
-    observation.promise = new Promise((resolve, reject) => {
-      this.child.once('exitError', reject);
-      this.child.once('exit', (code, signal) => {
+    const child = this.child;
+    return (this.exitObservation ??= new Promise((resolve) => {
+      child.once('exit', (code, signal) => {
         this.exited = true;
         this.alive = false;
         log('runtime.exited', { kind: 'rpc', generation: this.generation });
         this.clearPending();
-        resolve({ code, signal });
+        // Close follows exit once the final UI diagnostics have drained.
+        child.once('close', () => resolve({ code, signal }));
       });
-    });
-    observation.promise.catch(() => {});
-    observation.closed = this.child.stdout
-      ? new Promise((resolve, reject) => {
-          this.child.once('close', resolve);
-          this.child.once('exitError', reject);
-        })
-      : observation.promise;
-    observation.closed.catch(() => {});
-    this.exitObservation = observation;
-    return observation;
+    }));
   }
   async gracefulExit(signal) {
     if (this.gracefulExitPromise) return this.gracefulExitPromise;
@@ -810,8 +765,7 @@ export class PiRpc {
         this.phase = 'shutdown';
         child.stdin.end();
         if (this.interruptShutdown) await this.stop();
-        const result = await exit.promise;
-        await exit.closed; // Drain final UI diagnostics as well as observing exact death.
+        const result = await exit;
         if (await ownerAlive(record.owner)) throw new OwnerFailure('OWNER_STILL_ALIVE');
         this.lines?.close();
         await this.#releaseClaim(record);
@@ -865,20 +819,12 @@ export class PiRpc {
         // Natural EOF can finish during /proc/claim checks. Only exact death
         // makes that failure harmless; a live or unknown owner still fails.
         if (!this.exited && (!owner || (await ownerAlive(owner)))) throw error;
-        await exit.promise;
+        await exit;
       }
-      if (!this.exited) {
-        if (child.terminate) await child.terminate();
-        else if (
-          child.kill('SIGTERM') === false &&
-          !this.exited &&
-          (!owner || (await ownerAlive(owner)))
-        )
-          throw new OwnerFailure('RUNTIME_STOP_FAILED');
-      }
+      if (!this.exited && child.kill('SIGTERM') === false && (!owner || (await ownerAlive(owner))))
+        throw new OwnerFailure('RUNTIME_STOP_FAILED');
       // Explicit shutdown may interrupt work; elapsed time never authorizes force-kill.
-      await exit.promise;
-      await exit.closed;
+      await exit;
       this.lines?.close();
       if (this.ownerRecord?.socket) await fs.unlink(this.ownerRecord.socket).catch(ifMissing);
       await this.#releaseClaim();

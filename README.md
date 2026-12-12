@@ -10,7 +10,7 @@ Claude / Cursor / Grok (MCP 2025-11-25) ──stdio─► Pi MCP Bridge (13 laye
                  ┌─────────────────────────────────┼────────────────────────────────┐
                  ▼                                 ▼                                ▼
       Bridge-owned Pi RPC                 Live Pi TUI Companion           External Extension Modules
-  (cold-start / Herdr on Linux)      (share active terminal + /bridge-join)  (Magic Context, Intercom…)
+      (direct cold start)            (share active terminal + /bridge-join)  (Magic Context, Intercom…)
 ```
 
 ## Why Pi MCP Bridge?
@@ -18,7 +18,7 @@ Claude / Cursor / Grok (MCP 2025-11-25) ──stdio─► Pi MCP Bridge (13 laye
 Most coding-agent MCP wrappers are stateless CLI spawners that dump full transcripts into context and cannot coexist with a live terminal session. Pi MCP Bridge instead gives external agents:
 
 1. **Layered, low-burden MCP surface (13 compact tools)** ([API reference](docs/api.md), [reading & search](docs/reading.md)): Clear separation between **session lifecycle** (`list_sessions`, `create_session`, `update_session`, `maintain_session`, `delete_session`), **in-session interaction** (`read`, `send`, `command`, `stop`, `submission`), and **Bridge-level utilities** (`models`, `batch`, `health`).
-2. **Cooperating single-writer runtime** ([runtime](docs/runtime.md)): Seamlessly coordinates cold-started Bridge RPC workers, live Pi TUI/RPC sessions via companion extension (including remote `stop` and `/bridge-join` terminal handoff), optional [Herdr](docs/configuration.md#herdr-process-placement) placement on Linux, and SDK/RPC hosts.
+2. **Cooperating single-writer runtime** ([runtime](docs/runtime.md)): Seamlessly coordinates cold-started Bridge RPC workers, live Pi TUI/RPC sessions via companion extension (including remote `stop` and `/bridge-join` terminal handoff), and SDK/RPC hosts.
 3. **Zero-coupling external extension modules** ([integrations](docs/compatibility.md)): Community Pi extensions that reshape context or memory (such as [Magic Context](integrations/magic-context/README.md), [Intercom](integrations/intercom/README.md), or observational-memory plugins) plug in via standalone external ESM modules (`compatibilityModules`) with zero imports from Bridge internals and automatic multi-reader composition.
 4. **Atomic, inherited permissions** ([configuration](docs/configuration.md#seven-independent-rights)): Seven independent rights (`list`, `read`, `send`, `command`, `stop`, `create`, `delete`) resolve as `session > most-specific project > default` (deny by default).
 
@@ -106,7 +106,7 @@ npm test
 npm run format:check
 ```
 
-See [verification](docs/architecture.md#verification) for external Pi and optional Herdr coverage.
+See [verification](docs/architecture.md#verification) for external Pi test requirements.
 
 ## License
 

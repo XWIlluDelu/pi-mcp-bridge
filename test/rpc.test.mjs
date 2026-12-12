@@ -28,6 +28,10 @@ function fixture(state = () => identity) {
   rpc.alive = true;
   rpc.child = child;
   rpc.assertProcessIdentity = async () => {};
+  child.exit = () => {
+    child.emit('exit', 0, null);
+    child.emit('close', 0, null);
+  };
   child.stdin = {
     write(line) {
       const command = JSON.parse(line);
@@ -82,7 +86,7 @@ test('shutdown preparation reports failed SIGTERM and explicit stop can retry wi
   assert.equal(child.listenerCount('exit'), 1);
   child.kill = (signal) => {
     signals.push(signal);
-    queueMicrotask(() => child.emit('exit', 0));
+    queueMicrotask(child.exit);
     return true;
   };
   await rpc.stop();
@@ -159,7 +163,7 @@ test('write uncertainty retains admission; authoritative rejection or confirmed 
     } else {
       child.kill = () => {
         assert.ok(rpc.hasPendingCommand('prompt'));
-        setImmediate(() => child.emit('exit', 0));
+        setImmediate(child.exit);
       };
       await rpc.stop();
       assert.equal(rpc.hasPendingCommand('prompt'), false);
@@ -195,7 +199,7 @@ test('stop tolerates exact natural exit during identity validation, but never si
       return true;
     };
     rpc.assertProcessIdentity = async () => {
-      if (exited) child.emit('exit', 0, null);
+      if (exited) child.exit();
       throw new OwnerFailure('RUNTIME_SESSION_CHANGED');
     };
     if (exited) await rpc.stop();
@@ -216,7 +220,7 @@ test('shutdown drains received ACK tasks without waiting for missing replies', a
   child.kill = () => {
     assert.equal(receipt, true);
     killed = true;
-    queueMicrotask(() => child.emit('exit', 0));
+    queueMicrotask(child.exit);
   };
   await assert.rejects(
     rpc.command(
