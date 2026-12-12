@@ -1,12 +1,12 @@
 {
-  "name": "pi-mcp-bridge",
+  "name": "@xwilludelu/pi-mcp-bridge",
   "type": "module",
   "version": "1.0.0",
-  "description": "Permissioned MCP access to native Pi sessions with single-writer coordination.",
+  "description": "MCP server for reading and continuing native Pi coding agent sessions from Claude Desktop, Cursor and ChatGPT.",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/XWIlluDelu/pi-mcp-bridge.git"
+    "url": "git+https://github.com/XWIlluDelu/pi-mcp-bridge.git"
   },
   "homepage": "https://github.com/XWIlluDelu/pi-mcp-bridge#readme",
   "bugs": {
@@ -14,6 +14,7 @@
   },
   "keywords": [
     "mcp",
+    "mcp-server",
     "model-context-protocol",
     "pi",
     "pi-coding-agent",
@@ -22,7 +23,7 @@
     "bridge"
   ],
   "bin": {
-    "pi-mcp-bridge": "./bin/pi-mcp-bridge.mjs"
+    "pi-mcp-bridge": "bin/pi-mcp-bridge.mjs"
   },
   "files": [
     "bin/",
