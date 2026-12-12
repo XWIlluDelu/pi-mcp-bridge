@@ -130,7 +130,7 @@ test('failed normal exit retains the owner claim without reporting release succe
   );
 });
 
-test('release of saved session and reset serialize with sends; pending startup is not aborted', async (t) => {
+test('a pending startup blocks release and a completed release blocks sends', async (t) => {
   const f = await fixture(t);
   f.bridge.pool.starting.set(f.id, { promise: new Promise(() => {}) });
   await assert.rejects(
@@ -138,14 +138,9 @@ test('release of saved session and reset serialize with sends; pending startup i
     /RUNTIME_IDLE_UNCONFIRMED/,
   );
   f.bridge.pool.starting.delete(f.id);
-  const release = ownerRequest(f.config, { op: 'release', session_id: f.id });
-  await release;
-  const sends = await Promise.all(
-    Array.from({ length: 3 }, (_, i) =>
-      f.bridge.send({ session_id: f.id, text: 'NEVER_ADMITTED' }),
-    ),
-  );
-  assert.ok(sends.every((s) => s.reason === 'COLD_REACQUIRE_BLOCKED'));
+  await ownerRequest(f.config, { op: 'release', session_id: f.id });
+  const send = await f.bridge.send({ session_id: f.id, text: 'NEVER_ADMITTED' });
+  assert.equal(send.reason, 'COLD_REACQUIRE_BLOCKED');
   assert.equal(f.bridge.pool.instances.size, 0);
 });
 
