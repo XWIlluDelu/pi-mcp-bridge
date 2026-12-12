@@ -4,12 +4,14 @@ Native reading works without modules. Configured modules run with the owner's Un
 
 ## Owner configuration
 
-See [Magic Context](../integrations/magic-context/README.md) for a complete configuration that adds stored summaries and project memory.
+The [repository examples](https://github.com/XWIlluDelu/pi-mcp-bridge/tree/main/integrations)
+are distributed separately. Copy the chosen `index.mjs` to a stable path outside
+the Bridge installation and set `module` to its absolute path in `owner.json`.
+To update an adapter, replace its file and restart Bridge.
 
 `compatibilityModules` defaults to an empty list. Each entry takes an absolute `module` path (an ESM file or a directory containing `index.mjs`), an optional `enabled` flag (default true) and module-specific `options`. Bridge skips disabled modules and rejects duplicate paths or active module IDs. Changes require a service restart and appear in [`health.restart_required`](configuration.md#request-permission-snapshots).
 
-After restarting, read a session that uses the extension. An applicable
-session reader reports `view:"adapted"` and `reader.id`.
+After restarting, an applicable session reader reports `view:"adapted"` and `reader.id`.
 
 ## Module lifecycle
 
@@ -22,12 +24,8 @@ continuing after individual failures.
 
 ## Input mapping
 
-The [Intercom example](../integrations/intercom/index.mjs) registers
-`intercom_message` as a [prompt boundary](reading.md#optional-input-mappings).
-To enable it, add the file's absolute path as a `module` in
-`compatibilityModules`. The mapping affects Session Context reads only.
-Older histories may include a separate `user` reminder after the message.
-Use `range: { recent: 2 }` to include both turns.
+Mapped custom messages start [new turns](reading.md#optional-input-mappings)
+in Session Context. A subsequent user message starts its own turn.
 
 `services.readInputs.register(id, inputCustomTypes)` returns a cleanup function
 for `onStop`. Only Bridge imports the module. Live owners receive the input
