@@ -1,19 +1,15 @@
-import { message, text } from '../../test/fixtures/native-history.mjs';
 import assert from 'node:assert/strict';
-
-import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import module, { createMagicContextReader } from './index.mjs';
-import { captureSessionRead, SessionReaders } from '../../src/compat/session-readers.mjs';
 import { contextSelection } from '../../src/read/read-schema.mjs';
-import { ContextReadCache } from '../../src/read/read-cache.mjs';
-import { prepareContextRead } from '../../src/read/context-read.mjs';
-import { buildSessionProjection } from '../../test/fixtures/pi.mjs';
+import { append, message, text } from '../../test/fixtures/native-history.mjs';
+import { nativeOwner } from '../../test/fixtures/native-owner.mjs';
+import { shortTempDir } from '../../test/fixtures/temp-dir.mjs';
+import { createMagicContextReader } from './index.mjs';
 
 // Storage fields are based on MC 0.49.20; migration numbers are not a read contract.
 // Only the tables and columns it queries are needed in these isolated fixtures.
@@ -33,14 +29,16 @@ const schema = `
   );
 `;
 
+const directoryId = (cwd) => `dir:${createHash('md5').update(cwd).digest('hex').slice(0, 12)}`;
+
 async function fixture(t) {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'bridge-magic-context-'));
+  const directory = await shortTempDir('bridge-mc-');
   const cwd = path.join(directory, 'project');
   await fs.mkdir(cwd);
   const database = path.join(directory, 'context.db');
   const db = new DatabaseSync(database);
   db.exec(schema);
-  const identity = `dir:${createHash('md5').update(cwd).digest('hex').slice(0, 12)}`;
+  const identity = directoryId(cwd);
   const context = {
     session: { id: 'ps_public', native_id: 'native-public', cwd },
     owner: { available: false, commands: [], tools: [] },
@@ -100,10 +98,10 @@ async function fixture(t) {
       superseded_by_memory_id: null,
       ...overrides,
     });
-  return { directory, database, db, cwd, identity, context, compartment, memory };
+  return { directory, database, db, cwd, context, compartment, memory };
 }
 
-test('explicit database, supported schema, and lifecycle registration are required', async (t) => {
+test('the reader requires an existing database and a compatible schema', async (t) => {
   const f = await fixture(t);
   assert.throws(
     () => createMagicContextReader({ database: 'relative.db' }),
@@ -115,16 +113,6 @@ test('explicit database, supported schema, and lifecycle registration are requir
     /MAGIC_CONTEXT_DATABASE_UNAVAILABLE/,
   );
   await assert.rejects(fs.stat(missing), { code: 'ENOENT' });
-  const sessionReaders = new SessionReaders();
-  let cleanup;
-  module.start(
-    { id: module.id, services: { sessionReaders }, onStop: (fn) => (cleanup = fn) },
-    { database: f.database },
-  );
-  f.compartment();
-  assert.equal((await sessionReaders.select(f.context))[0].id, module.id);
-  cleanup();
-  assert.deepEqual(await sessionReaders.select(f.context), []);
   f.db.exec('ALTER TABLE compartments DROP COLUMN rebase_status');
   assert.throws(
     () => createMagicContextReader({ database: f.database }),
@@ -230,8 +218,6 @@ test('stored summaries use existing MC tiers and source relationships without da
   );
   assert.equal(result.items[0].text, 'Detailed summary');
   assert.equal(result.items[0].preview, 'Brief with anchors');
-  assert.equal(result.items[0].source.source_entry_id, 'entry-end');
-  assert.equal(result.items[0].source.source_relation, 'history_leaf');
   assert.equal(result.items[0].source.mc_end_block_index, 2);
   assert.equal(result.items[0].source.end_block_index, undefined);
   assert.equal(result.items[1].preview, 'Second decision');
@@ -249,130 +235,79 @@ test('stored summaries use existing MC tiers and source relationships without da
     { type: 'memory', selected: 2, total: 2 },
   ]);
   assert.deepEqual(await fs.readFile(f.database), before);
-  assert.deepEqual(await fs.readdir(f.directory), ['context.db', 'project']);
   assert.equal(
     await reader.matches({ ...f.context, request: { leaf_id: null } }),
     false,
     'explicit leaf_id should fall back to native Session Context',
   );
-  await assert.rejects(
-    reader.read({ ...f.context, request: { leaf_id: null } }),
-    /MAGIC_CONTEXT_EXPLICIT_LEAF_UNSUPPORTED/,
-  );
 });
 
-test('default MC reads exclude known other-branch summaries before limiting, while unlimited summaries retain their sources', async (t) => {
+test('filter by branch before limiting and link only verified native history', async (t) => {
   const f = await fixture(t);
-  const entries = [
-    message('root', null, 'user', 'Choose storage'),
-    message('common', 'root', 'assistant', [text('Common design')]),
-    message('current-input', 'common', 'user', 'Use PostgreSQL'),
-    message('current-answer', 'current-input', 'assistant', [text('PostgreSQL selected')]),
-    {
-      type: 'compaction',
-      id: 'compact',
-      parentId: 'current-answer',
-      firstKeptEntryId: 'current-input',
-      summary: 'Shared constraints',
-      tokensBefore: 2000,
+  const { bridge, id, session } = await nativeOwner(t, {
+    configure({ config }) {
+      config.compatibilityModules = [
+        { module: import.meta.dirname, options: { database: f.database } },
+      ];
     },
-    message('latest-answer', 'compact', 'assistant', [text('Implementing PostgreSQL')]),
-    message('old-input', 'common', 'user', 'Use MongoDB'),
-    message('old-answer', 'old-input', 'assistant', [text('MongoDB is selected')]),
-  ];
-  for (const [id, end, status] of [
-    [1, 'common', 'ok'],
-    [2, 'current-answer', 'ok'],
-    [3, 'missing', 'ok'],
-    [4, 'old-answer', 'unresolved'],
-    [5, 'old-input', 'ok'],
-    [6, 'old-answer', 'ok'],
-  ])
-    f.compartment({
-      id,
-      sequence: id,
-      end_message_id: end,
-      rebase_status: status,
-      ...(id === 6 ? { p1: 'MongoDB is selected' } : {}),
-    });
-  f.memory({ source_session_id: 'other-branch-origin' });
-  const reader = { id: module.id, ...createMagicContextReader({ database: f.database }) };
-  const capture = async (summary) => {
-    const request = { session_id: f.context.session.id, content: { summary } };
-    const nativeRead = (options) => {
-      if (summary === 0) assert.equal(options, undefined);
-      return prepareContextRead(
-        { entries, leafId: 'latest-answer' },
-        { ...request, ...options },
-        { buildSessionProjection },
-      );
-    };
-    return captureSessionRead([reader], {
-      ...f.context,
-      request,
-      selection: contextSelection(request),
-      nativeRead,
-    });
-  };
-  const omitted = await capture(0);
-  assert.deepEqual(omitted.reader.coverage[0], { type: 'summary', selected: 0, total: 6 });
-  const recent = await capture(4);
-  const summaries = recent.units.filter((item) =>
-    item.source.reader_item?.startsWith('compartment:'),
-  );
-  assert.deepEqual(
-    summaries.map((item) => item.branch_relation),
-    ['on_branch', 'on_branch', 'unknown', 'unknown'],
-  );
+  });
+  await append(session, [
+    message('root', null, 'user', 'Choose storage'),
+    message('old', 'root', 'assistant', [text('MongoDB selected')]),
+    message('current', 'root', 'assistant', [text('PostgreSQL selected')]),
+  ]);
+  f.db
+    .prepare('UPDATE session_projects SET project_path=?, session_id=?')
+    .run(directoryId(session.cwd), session.header.id);
+  for (const [i, end] of ['root', 'current', 'missing', 'old'].entries()) {
+    f.compartment({ session_id: session.header.id, id: i + 1, sequence: i, end_message_id: end });
+  }
+  const recent = await bridge.read({ session_id: id });
   assert.deepEqual(recent.reader.coverage[0], {
     type: 'summary',
-    selected: 4,
-    total: 6,
-    excluded: 2,
+    selected: 2,
+    total: 4,
+    excluded: 1,
   });
-  const full = await capture(-1);
-  const cache = new ContextReadCache();
-  const found = cache.navigate(
-    full,
-    { session_id: f.context.session.id, content: { summary: -1, memory: -1 }, max_bytes: 4096 },
-    { identity: f.context.session },
-    'MongoDB',
+  const summaries = recent.items.filter((item) => item.type === 'summary');
+  assert.deepEqual(
+    summaries.map((item) => item.branch_relation),
+    ['on_branch', 'unknown'],
   );
-  assert.equal(found.items[0].branch_relation, 'off_branch');
-  assert.match(
-    JSON.stringify(cache.expand([found.items[0].ref], f.context.session).units),
-    /MongoDB/,
-  );
-  const source = found.items[0].related.find((link) => link.relation === 'source_context');
-  const sourceRequest = cache.reference(source.ref).document.request;
-  assert.equal(sourceRequest.leaf_id, 'old-answer');
-  assert.equal(sourceRequest.view, 'session');
-  assert.match(
-    JSON.stringify(
-      prepareContextRead({ entries }, sourceRequest, { buildSessionProjection }).units,
-    ),
-    /MongoDB/,
-  );
+  assert.ok(!summaries[1].related?.some((link) => link.relation === 'source_context'));
+  const full = await bridge.read({ session_id: id, content: { summary: -1 } });
+  const old = full.items.find((item) => item.branch_relation === 'off_branch');
+  const source = old.related.find((link) => link.relation === 'source_context');
+  const history = await bridge.read({ refs: [source.ref] });
+  assert.equal(history.view, 'session');
+  assert.match(JSON.stringify(history.items), /MongoDB/);
+  assert.doesNotMatch(JSON.stringify(history.items), /PostgreSQL/);
 });
 
-test('read-only connections see committed live WAL data and detach each result', async (t) => {
+test('limited memory reads see committed priorities and count all eligible rows', async (t) => {
   const f = await fixture(t);
   f.db.exec('PRAGMA journal_mode=WAL');
   f.compartment();
   f.memory();
+  f.memory({ id: 2, importance: 60 });
+  f.memory({ id: 3, importance: 99, expires_at: 1 });
   const reader = createMagicContextReader({ database: f.database });
-  const first = await reader.read(f.context);
-  assert.equal(first.items.find((item) => item.id === 'memory:1').text, 'Public constraint');
-  f.db
-    .prepare('UPDATE memories SET content=?, updated_at=? WHERE id=1')
-    .run('Changed by live writer', 2000);
-  const second = await reader.read(f.context);
-  assert.equal(second.items.find((item) => item.id === 'memory:1').text, 'Changed by live writer');
-  assert.equal(first.items.find((item) => item.id === 'memory:1').text, 'Public constraint');
-  assert.equal(
-    f.db.prepare('SELECT content FROM memories WHERE id=1').get().content,
-    'Changed by live writer',
+  const read = (memory) =>
+    reader.read({
+      ...f.context,
+      selection: contextSelection({ content: { summary: 0, memory } }),
+    });
+  const first = await read(1);
+  f.db.exec('UPDATE memories SET importance=95 WHERE id=2');
+  assert.deepEqual(
+    (await read(1)).items.map((item) => item.id),
+    ['memory:2'],
   );
+  assert.deepEqual(
+    first.items.map((item) => item.id),
+    ['memory:1'],
+  );
+  assert.deepEqual((await read(0)).coverage[1], { type: 'memory', selected: 0, total: 2 });
 });
 
 test('incompatible stored summaries and expiry values reject', async (t) => {

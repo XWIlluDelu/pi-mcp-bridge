@@ -62,14 +62,14 @@ the branch lookup.
 
 - Summary text uses P1 or the flat stored content. Shorter tiers supply the
   preview in P2, P3, P4 order, and also supply the text when all fuller content
-  is empty. A real ending entry can link to its historical native leaf. MC folds
+  is empty. Only an ending entry verified on or off the current branch gets a history link. MC folds
   tool results into subsequent user messages, so its `mc_*` coordinates describe
   the store's boundaries. Unresolved or synthetic coordinates have no leaf link.
 - Memories include only active/permanent, unexpired, non-superseded rows belonging
-  to the verified **own project**. The reader selects by importance and update time, then preserves the selected
-  store order through forward pagination. Workspace
-  shares, notes, primers, docs, profiles and vectors are outside this reader's
-  coverage. `source.scope` records `own_project`.
+  to the verified **own project**. SQLite selects the top N by importance and update time.
+  The reader returns those rows in ascending order, with the highest priority
+  last. With `memory:0` it counts eligible rows without fetching their text.
+  Workspace shares, notes, primers, docs, profiles and vectors are excluded. `source.scope` records `own_project`.
 - Memory provenance identifies its origin session/type and verification state.
   It does not invent an exact source message from a session-level relationship.
 - Returned data is the current **stored** extension snapshot, marked in `source`.
@@ -83,8 +83,8 @@ Each operation uses a read-only SQLite transaction. It closes the connection
 before acquiring native history, and reads committed updates on the next call.
 
 The reader expects text summaries/memories, numeric ordering, integer millisecond
-timestamps and native boundary identifiers; it validates eligible own-project
-memory expiry before filtering. Unknown rebase states remain readable without
+timestamps and native boundary identifiers; it validates memory expiry when counting
+eligible project rows and checks the content of selected memories. Unknown rebase states remain readable without
 claiming a native history leaf. A missing/unreadable database
 (`MAGIC_CONTEXT_DATABASE_UNAVAILABLE`), missing columns or incompatible rows
 (`MAGIC_CONTEXT_SCHEMA_MISMATCH`) and identity changes during acquisition
