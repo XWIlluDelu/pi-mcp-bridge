@@ -1,11 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { contextSelection } from './read-schema.mjs';
-import {
-  MAX_IMAGE_CHARS,
-  imageKey,
-  READ_SNAPSHOT_LIMIT,
-  ReadSnapshots,
-} from './read-snapshots.mjs';
+import { imageKey, READ_SNAPSHOT_LIMIT, ReadSnapshots } from './read-snapshots.mjs';
 import { renderPreparedContextRead } from './read-render.mjs';
 import { navigationIndex, navigationRow, nestedCall } from './read-navigation.mjs';
 
@@ -63,13 +58,14 @@ export class ContextReadCache extends ReadSnapshots {
       if (refs.length !== 1) throw new Error('INVALID_READ_REFERENCE');
       return { sourceRequest: resolved[0].document.request };
     }
-    for (const { token, entry } of resolved) this.touch(token, entry);
+    const captures = Map.groupBy(resolved, ({ token }) => token);
+    const mixed = captures.size > 1;
     const images = [];
-    let remaining = MAX_IMAGE_CHARS;
-    const units = [...Map.groupBy(resolved, ({ token }) => token).values()].flatMap((capture) => {
+    const units = [...captures.values()].flatMap((capture) => {
       const selected = new Map();
-      const { snapshot, images: attached } = capture[0].entry;
-      const { units } = snapshot;
+      const { token, entry } = capture[0];
+      this.touch(token, entry);
+      const { units, leaf_id, view = 'session' } = entry.snapshot;
       for (const { document } of capture) {
         if (document.positions) {
           for (const position of document.positions) selected.set(position, { position });
@@ -78,26 +74,24 @@ export class ContextReadCache extends ReadSnapshots {
       return [...selected.values()]
         .filter(({ position, ordinal }) => ordinal === undefined || !selected.has(position))
         .sort((a, b) => a.position - b.position || (a.ordinal ?? -1) - (b.ordinal ?? -1))
-        .map((source) => {
-          const { position, ordinal } = source;
+        .map((document) => {
+          const { position, ordinal } = document;
           const unit = units[position];
+          const source = mixed ? { ...unit.source, leaf_id, view } : unit.source;
           if (ordinal !== undefined)
             return {
               type: 'nested_call',
-              source: { ...unit.source, nested_call_index: ordinal },
-              nested_call: nestedCall(units, source),
+              source: { ...source, nested_call_index: ordinal },
+              nested_call: nestedCall(units, document),
             };
-          if (includeImages && attached)
-            for (const image of attached[imageKey(unit.source)] ?? []) {
-              if (images.length === 4) break;
-              if (image.data.length > remaining) continue;
-              remaining -= image.data.length;
-              images.push({ ...image });
-            }
-          return unit;
+          if (includeImages)
+            for (const image of entry.images?.[imageKey(source)] ?? []) images.push({ ...image });
+          return mixed ? { ...unit, source } : unit;
         });
     });
-    const { documents, order, query, ...snapshot } = resolved[0].entry.snapshot;
+    const { documents, order, query, ...snapshot } = mixed
+      ? { session_id: identity.session_id, view: 'mixed', source: 'references' }
+      : resolved[0].entry.snapshot;
     return { ...snapshot, units, attachments: images, presentation: 'source', expanded_refs: refs };
   }
   get(args, identity) {

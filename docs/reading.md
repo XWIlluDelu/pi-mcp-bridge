@@ -28,10 +28,10 @@ rows with `text`, `ref`, source locators and optional titles or related refs.
 A shortened preview carries `truncated:true`. Reader `coverage` counts selection
 before search and pagination, for example `{type:"memory",selected:3,total:12}`.
 
-Expand up to eight refs from one session (including across captures) for frozen source content in original
-order and formatting. Pass `include_images:true` to append referenced image attachments (bounded) as MCP `image` content blocks. Duplicate refs expand once. An `operation` link opens
-a recorded nested tool call. Open a `source_context` link by itself for a fresh
-Session Context read at the verified historical leaf.
+Expand up to eight refs from one session. Each capture retains source order and formatting.
+Across captures, `view:"mixed"` puts the view and leaf on each item's `source`.
+Duplicate refs expand once. An `operation` link opens a recorded nested tool call.
+Open a `source_context` link alone for a fresh read at the verified historical leaf.
 
 Pass the next cursor from any page to `read` until it returns null. Cursors
 inherit selection. Use a fresh browse to change `range` or `content`. Each call
@@ -111,7 +111,7 @@ SDK before transfer. Fork requests use a separate [raw snapshot](runtime.md#read
 Expanded pages (`presentation:"source"`) preserve the captured leaf, entry,
 message and block positions, and `prompt_id`.
 
-- Images retain MIME type and `data_omitted:true` in JSON. `include_images:true` returns up to four images from the original projection, totaling at most 180 KiB of base64. Images that exceed the snapshot or response budget are omitted. Runtime observations retain only image metadata.
+- Images retain MIME type and `data_omitted:true` in JSON. `include_images:true` adds up to four MCP image blocks (180 KiB of base64 total per response, including batches) within snapshot and wire budgets. Runtime observations keep only metadata.
 - Assistant blocks retain termination status. Shared errors can appear as
   `message_metadata`. Internal signatures, response IDs and provider usage
   are removed. Tool arguments and business details survive.

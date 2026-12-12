@@ -365,12 +365,21 @@ test('image refs keep the projected attachment across edits and captures', async
   ]);
   const after = await bridge.read({ session_id, query: 'after' });
   const refs = [after.items[0].ref, before.items[0].ref, after.items[0].ref];
-  const result = await callBridgeTool(bridge, 'read', { refs, include_images: true });
+  const args = { refs, include_images: true };
+  const result = await callBridgeTool(bridge, 'read', args);
   assert.deepEqual(result.content.slice(1), [edited, original]);
   assert.equal(result.structuredContent.presentation, 'source');
   assert.deepEqual(
-    result.structuredContent.items.map((item) => item.message.content[0].text),
-    ['after', 'before'],
+    result.structuredContent.items.map(({ source, message }) => [
+      source.leaf_id,
+      message.content[0].text,
+    ]),
+    [
+      ['edit', 'after'],
+      ['m', 'before'],
+    ],
   );
   assert.ok(!result.content[0].text.includes(edited.data));
+  const batch = await callBridgeTool(bridge, 'batch', { operations: [{ op: 'read', args }] });
+  assert.deepEqual(batch.content.slice(1), [edited, original]);
 });

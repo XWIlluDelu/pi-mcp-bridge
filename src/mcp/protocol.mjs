@@ -5,7 +5,7 @@ import { executeBatch } from './batch.mjs';
 import { diagnostics, diagnosticRef } from '../core/diagnostics.mjs';
 import { toolFailure } from '../core/errors.mjs';
 import { readBoundedBytes } from '../core/storage.mjs';
-import { READ_IMAGES } from '../read/read-snapshots.mjs';
+import { MAX_IMAGE_CHARS, READ_IMAGES } from '../read/read-snapshots.mjs';
 import { MCP_RESPONSE_LIMIT } from './response-budget.mjs';
 import { EventError } from '../events/events.mjs';
 
@@ -82,11 +82,17 @@ const recoveryByCode = {
   OWNER_COMPONENT_UPDATE_REQUIRED: ownerRecovery,
 };
 function toolResult(result) {
-  const extra = result?.[READ_IMAGES] ?? [];
-  return {
-    content: [{ type: 'text', text: JSON.stringify(result) }, ...extra],
-    structuredContent: result,
-  };
+  const content = [{ type: 'text', text: JSON.stringify(result) }];
+  let remaining = MAX_IMAGE_CHARS;
+  for (const item of result?.results ?? [{ result }]) {
+    for (const image of item.result?.[READ_IMAGES] ?? []) {
+      if (content.length > 4) break;
+      if (image.data.length > remaining) continue;
+      remaining -= image.data.length;
+      content.push(image);
+    }
+  }
+  return { content, structuredContent: result };
 }
 function toolError(code, extra = {}) {
   const recovery = recoveryByCode[code];
