@@ -120,7 +120,6 @@ export async function initConfig(args = []) {
         delete: Boolean(flags['allow-delete']),
       },
     ],
-    herdr: false,
   };
 
   let tokenFile;

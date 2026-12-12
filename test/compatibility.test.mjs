@@ -110,7 +110,6 @@ test('module import and registration failures are explicit, and partial activati
     'fail',
     {
       start({ services, onStop }) {
-        onStop(services.daemonEnvironment.register((env) => delete env.TEST));
         onStop(() => services.events.push('fail-stop'));
         throw new Error('PRIVATE_PLUGIN_FAILURE');
       },
@@ -123,7 +122,6 @@ test('module import and registration failures are explicit, and partial activati
   );
   assert.deepEqual(services.events, ['fail-stop', 'first-stop']);
   assert.deepEqual(services.readInputs.snapshot(), []);
-  assert.deepEqual(services.daemonEnvironment.apply({ TEST: 'retained' }), { TEST: 'retained' });
   await manager.stop();
   const invalid = await f.module('invalid');
   const duplicate = await f.module('duplicate', 'start() {}', 'first');

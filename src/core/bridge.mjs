@@ -27,7 +27,7 @@ export class Bridge {
   constructor(config, factory, { configFile } = {}) {
     this.config = config;
     this.configFile = configFile;
-    const { grants, defaults, folders, sessionRoots, herdr, ...settings } = config;
+    const { grants, defaults, folders, sessionRoots, ...settings } = config;
     this.ownerSettings = structuredClone(settings);
     this.cachedRequestPolicy = null;
     this.compatibilityServices = new CompatibilityServices();
@@ -236,7 +236,7 @@ export class Bridge {
         (await readOwnerConfig(this.configFile, { cached: this.cachedRequestPolicy }));
       if (loaded?.unchanged) return this.cachedRequestPolicy.context;
       const config = loaded?.config ?? this.config;
-      const { grants, defaults, folders, sessionRoots, herdr, ...settings } = config;
+      const { grants, defaults, folders, sessionRoots, ...settings } = config;
       // The file was already validated. A pending stateDir change also needs
       // to check the new roots against the active state directory.
       const active = this.config.stateDir;

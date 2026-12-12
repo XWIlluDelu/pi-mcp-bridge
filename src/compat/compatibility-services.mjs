@@ -4,8 +4,7 @@ import { SessionReaders } from './session-readers.mjs';
 
 export class CompatibilityServices {
   constructor() {
-    const inputs = new Map(),
-      environment = new Map();
+    const inputs = new Map();
     this.sessionReaders = new SessionReaders();
     this.readInputs = Object.freeze({
       register(id, inputCustomTypes) {
@@ -18,19 +17,6 @@ export class CompatibilityServices {
       },
       snapshot() {
         return structuredClone([...inputs.values()]);
-      },
-    });
-    this.daemonEnvironment = Object.freeze({
-      register(filter) {
-        if (typeof filter !== 'function') throw new Error('INVALID_COMPATIBILITY_MODULE');
-        const registration = Symbol();
-        environment.set(registration, filter);
-        return () => environment.delete(registration);
-      },
-      apply(source) {
-        const env = { ...source };
-        for (const filter of environment.values()) filter(env);
-        return env;
       },
     });
     Object.freeze(this);

@@ -68,7 +68,6 @@ Unknown keys reject.
 | `piExecutable`            | Absolute Pi CLI or official managed-launcher path; symlinks accepted. Omission uses the launch PATH.                     |
 | `piArgs`                  | Additional native CLI arguments; incompatible ownership/selection flags reject.                                          |
 | `compatibilityModules`    | Optional trusted plugin integrations; see [module configuration and API](compatibility.md#owner-configuration).          |
-| `herdr`                   | Boolean, default `false`; hot-read when launching a new RPC writer.                                                      |
 | `piRuntime`               | Explicit native environment overrides below.                                                                             |
 | `http`                    | `{port,tokenFile}` for HTTP/proxy entry points; see [transports](transports.md).                                         |
 
@@ -140,24 +139,6 @@ These settings change the runtime, not its permission grants. Model tools and
 extensions can access files, shell and network: denying the direct Bridge
 `command` tool does not sandbox an authorized prompt.
 
-### Herdr process placement
-
-On Linux with `"herdr":true`, Bridge checks PATH then `~/.local/bin/herdr` for new RPC
-writers so remote agents drive Pi inside Herdr just like local Herdr usage.
-Bridge starts the local Herdr daemon on demand without restarting an existing
-daemon or changing service enablement/linger. On macOS, or on Linux if Herdr is missing, unavailable,
-incompatible, or user-systemd is unavailable before a pane is launched, Bridge
-silently falls back to direct Pi startup so core sessions continue working. If
-failure occurs after a Herdr worker launch has already started, Bridge aborts
-without launching a duplicate writer elsewhere.
-
-Existing owners take priority. Edits affect subsequent new-session and cold-start
-launches without moving or stopping current writers; there is no per-call or
-saved-session backend choice. Each launch gets an unfocused RPC pane with the
-same Pi executable, resources and environment as direct startup. Private sockets
-carry the native RPC stream. [Runtime lifecycle](runtime.md) governs EOF, release
-and deletion of the allocated worker/tool scope.
-
 ### Native control permissions
 
 [Model controls](model-control.md) lists rights for model selection, prompt
@@ -203,9 +184,9 @@ exclude new requests, including known IDs and cursors. Registered owners keep
 their claims. Removing a folder only removes the creation target. Companions
 read current scope when registering or resuming.
 
-`herdr` is sampled for each new owned RPC. Other settings take effect after
-restart and are listed in `health.restart_required`. Changing the registry
-namespace blocks new writer acquisition with `CONFIG_RESTART_REQUIRED`.
+Other settings take effect after restart and are listed in
+`health.restart_required`. Changing the registry namespace blocks new writer
+acquisition with `CONFIG_RESTART_REQUIRED`.
 
 ### Diagnose combinations
 

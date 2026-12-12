@@ -1,5 +1,4 @@
 import { OwnerFailure } from '../core/errors.mjs';
-import { HerdrRpcTransport } from './herdr-rpc-transport.mjs';
 import { RetainedObservations } from '../read/context-observation.mjs';
 import { sameSessionIdentity, validateExecutionCwd } from '../core/data.mjs';
 import { diagnostics } from '../core/diagnostics.mjs';
@@ -15,24 +14,14 @@ export class RuntimePool {
     this.factory =
       factory ??
       (async (session) => {
-        // Placement is sampled only after reuse has been ruled out. It does not
-        // alter the receive-time authorization snapshot or a running writer.
-        const desired = configFile ? (await readOwnerConfig(configFile)).config : config;
         // A different namespace cannot prove this target has no writer. This
         // affects only acquisition, not reads or reuse of an existing owner.
+        const desired = configFile ? (await readOwnerConfig(configFile)).config : config;
         if (registryDirectory(desired) !== this.attachmentDir)
           throw new OwnerFailure('CONFIG_RESTART_REQUIRED');
-        const herdr = desired.herdr;
         const start = this.starting.get(session.id);
         start.controller.signal.throwIfAborted();
-        start.runtime = new PiRpc(
-          { ...config, herdr, attachmentDir: this.attachmentDir },
-          session,
-          {
-            completionControl,
-            compatibility,
-          },
-        );
+        start.runtime = new PiRpc(config, session, { completionControl, compatibility });
         return start.runtime.start(start.controller.signal);
       });
     this.instances = new Map();
@@ -156,20 +145,9 @@ export class RuntimePool {
     // later acquisitions are blocked through the move and final cleanup.
     const deletion = await acquireDeletion(this.attachmentDir, session);
     try {
-      const claim = await deletion.writer(),
-        owned = this.instances.get(session.id) ?? pending?.runtime,
-        herdr =
-          owned instanceof PiRpc && owned.child instanceof HerdrRpcTransport ? owned.child : null;
-      // Before Herdr reports Pi's identity, this launch's claim names Bridge,
-      // not a writer to signal. A successor claim still belongs to this deletion.
-      const startingOwner =
-        herdr && !owned.childIdentity && claim?.generation === owned.ownerRecord?.generation;
-      if (claim && !startingOwner && (await ownerAlive(claim.owner)))
+      const claim = await deletion.writer();
+      if (claim && (await ownerAlive(claim.owner)))
         await this.#attachment(session, claim).stopForDelete();
-      // Close the owned scope once: either startup never reported a Pi identity,
-      // or the verified writer is now gone and only descendants may remain.
-      if (herdr && (!owned.childIdentity || !(await ownerAlive(owned.childIdentity))))
-        await herdr.terminateScope(this.config.attachmentExitTimeoutMs ?? 5000);
       await this.stop(session.id);
       this.observations.delete(session.id);
       return deletion.finish;

@@ -15,6 +15,5 @@
     "create": false,
     "delete": false
   },
-  "grants": [],
-  "herdr": false
+  "grants": []
 }
