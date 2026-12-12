@@ -275,17 +275,6 @@ export function renderPreparedContextRead(
     ...(snapshot.history ? { history: snapshot.history } : {}),
     live: null,
   };
-  let base = {
-    ...required,
-    live: cursor || args.leaf_id !== undefined ? null : smallLive(live, Math.floor(max / 4)),
-    ...(snapshot.view !== 'runtime' &&
-    snapshot.view !== 'adapted' &&
-    !cursor &&
-    args.leaf_id === undefined &&
-    runtimeEvents
-      ? { runtime_events: boundRuntimeEvents(runtimeEvents, Math.min(4096, Math.floor(max / 4))) }
-      : {}),
-  };
   const paging = (offset, part) => ({
     next_cursor: offset < units.length ? encode(offset, part) : null,
     omissions: {
@@ -298,12 +287,23 @@ export function renderPreparedContextRead(
   const maxWireBytes = (resultBudget?.maxWireBytes ?? Infinity) - TOOL_FRAME_BYTES;
   const size = (value) => payloadSize(value, Boolean(resultBudget));
   const fits = ({ bytes, wireBytes }) => bytes <= maxBytes && wireBytes <= maxWireBytes;
+  let base = { ...required };
+  if (!cursor && args.leaf_id === undefined) {
+    const budget = Math.floor(maxBytes / 4);
+    base.live = smallLive(live, budget);
+    if (runtimeEvents && required.view === 'session')
+      base.runtime_events = boundRuntimeEvents(runtimeEvents, Math.min(4096, budget));
+  }
+  const empty = !units.length && { items: [], ...paging(0, 0) };
+  if (empty && !fits(size({ ...base, ...empty }))) base = { ...required };
   if (commands?.length) {
-    const count = largestFittingSize(
-      commands.length,
-      (n) => jsonBytes(commands.slice(0, n)) <= maxBytes / 2,
-    );
-    base.commands = commands.slice(0, count);
+    const count = largestFittingSize(commands.length, (n) => {
+      const list = commands.slice(0, n);
+      return empty
+        ? fits(size({ ...base, ...empty, commands: list }))
+        : jsonBytes(list) <= maxBytes / 2;
+    });
+    if (count) base.commands = commands.slice(0, count);
   }
   const requiredSize = size(required);
   let baseSize = size(base);
