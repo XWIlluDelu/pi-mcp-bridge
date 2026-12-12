@@ -22,12 +22,17 @@ continuing after individual failures.
 
 ## Input mapping
 
-`services.readInputs.register(id,inputCustomTypes)` returns cleanup for exact
-native custom-message types. Bridge validates and sends detached descriptors
-through owner IPC; only Bridge imports module code. Invalid descriptors,
-duplicate IDs or overlapping types report `INVALID_READ_ADAPTER`.
-[Reading](reading.md#optional-input-mappings) defines input boundaries and
-source metadata.
+The [Intercom example](../integrations/intercom/index.mjs) registers
+`intercom_message` as a [prompt boundary](reading.md#optional-input-mappings).
+To enable it, add the file's absolute path as a `module` in
+`compatibilityModules`. The mapping affects Session Context reads only.
+Older histories may include a separate `user` reminder after the message.
+Use `range: { recent: 2 }` to include both turns.
+
+`services.readInputs.register(id, inputCustomTypes)` returns a cleanup function
+for `onStop`. Only Bridge imports the module. Live owners receive the input
+descriptors over IPC. Invalid descriptors, duplicate IDs and overlapping
+message types fail with `INVALID_READ_ADAPTER`.
 
 ## Session-specific read routing
 
