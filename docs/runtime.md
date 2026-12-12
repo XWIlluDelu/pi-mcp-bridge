@@ -49,7 +49,7 @@ close before reopening. See [component versions](architecture.md#component-versi
 | `idle_only` send             | Native admission check               | Native admission gate                                 | SDK gate; unsupported by RPC binding    |
 | Standalone `update_session`  | Native setters + rename; busy OK     | Public setters + rename; busy OK                      | Native setters; busy supported          |
 | Prompt + model/thinking      | Proven-idle only                     | Supported via `set_model` then `send`                 | Supported via `set_model` then `send`   |
-| Native command (`!`/`!!`)    | Yes (`exclude_from_context`)         | Unsupported                                           | Yes                                     |
+| Native command (`!`/`!!`)    | Yes (`exclude_from_context`)         | Unsupported                                           | SDK supports both. RPC supports `!`.    |
 | Remote `stop`                | Agent, bash, and queued withdrawal   | Agent/bash + queue withdrawal (or `ctx.abort`)        | Yes                                     |
 | `maintain_session` (compact) | Idle by default; explicit interrupt  | Idle with admission gate; explicit interrupt          | SDK idle gate; RPC explicit interrupt   |
 | `maintain_session` (reload)  | Idle refresh through owned lifecycle | Native resource reload when idle                      | SDK native reload; RPC host callback    |

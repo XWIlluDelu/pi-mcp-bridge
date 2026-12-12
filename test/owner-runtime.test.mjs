@@ -70,6 +70,10 @@ test(
     assert.equal((await claim()).phase, 'released');
     await f.restart();
     assert.equal((await send('NEVER_ADMITTED')).reason, 'COLD_REACQUIRE_BLOCKED');
+    await assert.rejects(
+      f.bridge.update_session({ ...args, name: 'blocked' }),
+      /COLD_REACQUIRE_BLOCKED/,
+    );
     assert.match(JSON.stringify(await f.bridge.read(args)), /PRESERVE_ON_RELEASE/);
 
     const local = await nativeRpc(f, {

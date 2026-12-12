@@ -1,11 +1,13 @@
-import fs from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { registryTransaction, vacantClaim } from '../runtime/attachments.mjs';
 import { compactReceipt, nativeCompactReason } from '../ops/compact.mjs';
 import { permitted } from './permissions.mjs';
-import { prepareSession, persistSession } from '../ops/create-session.mjs';
+import { prepareSession, persistSession, sessionNameEntry } from '../ops/create-session.mjs';
+import { hasModelSettings } from '../ops/models.mjs';
 import { promptInput } from '../ops/prompt-input.mjs';
 import { READ_CONTRACT } from '../read/context-read.mjs';
 import {
+  fileRevision,
+  withSessionFile,
   readSessionIdentity,
   loadSavedSession,
   validateExecutionCwd,
@@ -137,55 +139,53 @@ async function compactSession(bridge, args, { target: session, markForAutoReleas
   }
 }
 
-async function appendSavedSessionName(bridge, target, name) {
-  const saved = await loadSavedSession(target, { omitImageData: true, config: bridge.config });
-  const entry = {
-    type: 'session_info',
-    id: randomUUID(),
-    parentId: saved.leafId ?? saved.entries.at(-1)?.id ?? null,
-    timestamp: new Date().toISOString(),
-    name,
-  };
-  await fs.appendFile(target.file, JSON.stringify(entry) + '\n', 'utf8');
-  bridge.titleCache.delete(target.file);
-  return { name };
-}
-
-async function setSessionModel(bridge, args, { target, requestContext, markForAutoRelease }) {
+async function updateSession(bridge, args, { target, requestContext, markForAutoRelease }) {
   // The request policy is frozen and permission was checked for this exact
   // identity. These rechecks bind each dispatch and its result to that target.
   const authorized = async () => {
     bridge.assertOpen();
     const handoff = bridge.handoff(target.id);
     if (handoff && handoff.kind !== 'auto_release') throw new Error('HANDOFF_PENDING');
-    await bridge.revalidateSession(target, requestContext);
+    return bridge.revalidateSession(target, requestContext);
   };
-  await authorized();
-  const hasModelSettings = args.model !== undefined || args.thinking_level !== undefined;
-  if (!hasModelSettings && args.name !== undefined) {
-    const live = await bridge.pool.forRead(target);
-    if (!live) return appendSavedSessionName(bridge, target, args.name);
-    await authorized();
-    const renamed = await live.setSessionName(args.name, authorized);
-    bridge.titleCache.delete(target.file);
-    await authorized();
-    return renamed;
+  target = await authorized();
+  const changeModel = hasModelSettings(args);
+  const runtime = changeModel
+    ? await bridge.pool.resolve(target, { beforeStart: authorized, onStart: markForAutoRelease })
+    : await bridge.pool.forRead(target);
+  if (!runtime) {
+    // Parse outside the registry mutex. Only append to the exact revision whose leaf we read.
+    const saved = await loadSavedSession(target, { omitImageData: true, config: bridge.config });
+    const entry = sessionNameEntry(args.name, saved.leafId);
+    const dir = bridge.pool.attachmentDir;
+    return registryTransaction(dir, async () => {
+      await bridge.pool.assertWriterRegistry();
+      await vacantClaim(dir, target, { cold: true });
+      await authorized();
+      await withSessionFile(
+        target.file,
+        async (fd, stat) => {
+          if (fileRevision(stat) !== target.fileRevision)
+            throw new Error('RUNTIME_SESSION_CHANGED');
+          const separator = saved.history?.unterminated_tail ? '\n' : '';
+          await fd.appendFile(separator + JSON.stringify(entry) + '\n');
+        },
+        { append: true },
+      );
+      return { name: entry.name };
+    });
   }
-  const runtime = await bridge.pool.resolve(target, {
-    beforeStart: authorized,
-    onStart: markForAutoRelease,
-  });
   await authorized();
-  const actual = await runtime.selectModel(args.model, {
-    thinkingLevel: args.thinking_level,
-    beforeDispatch: authorized,
-  });
-  if (args.name !== undefined) {
-    await runtime.setSessionName(args.name, authorized);
-    bridge.titleCache.delete(target.file);
-  }
+  const actual = changeModel
+    ? await runtime.selectModel(args.model, {
+        thinkingLevel: args.thinking_level,
+        beforeDispatch: authorized,
+      })
+    : null;
+  const renamed =
+    args.name !== undefined ? await runtime.setSessionName(args.name, authorized) : null;
   await authorized();
-  return args.name !== undefined ? { ...actual, name: args.name } : actual;
+  return { ...actual, ...renamed };
 }
 
 function sendPrompt(bridge, args, admission) {
@@ -384,7 +384,7 @@ export const mutations = {
   send: [sendPrompt, 'send', 'work'],
   command: [runCommand, 'command', 'bash'],
   maintain_session: [maintainSession, 'send', 'work'],
-  update_session: [setSessionModel, 'send', 'work'],
+  update_session: [updateSession, 'send', 'work'],
   stop: [stopSession, 'stop', 'stop'],
   create_session: [createSession],
   delete_session: [deleteSession, 'delete', 'delete'],

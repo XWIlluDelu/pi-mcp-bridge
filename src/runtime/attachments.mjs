@@ -11,7 +11,7 @@ import { assertReadSnapshot, READ_CONTRACT } from '../read/context-read.mjs';
 import { stopReceipt, inlineWithdrawal } from '../ops/stop-execution.mjs';
 import { inlineBashResult } from '../ops/bash-execution.mjs';
 import { compactMetadata, nativeCompactReason } from '../ops/compact.mjs';
-import { hasPromptSettings, attachedPromptResult } from '../ops/prompt-input.mjs';
+import { attachedPromptResult } from '../ops/prompt-input.mjs';
 import { diagnostics } from '../core/diagnostics.mjs';
 import {
   OwnerFailure,
@@ -21,6 +21,7 @@ import {
 } from '../core/errors.mjs';
 // Cooperative, owner-private Linux/macOS Unix-socket attachment transport. No credentials.
 import fs from 'node:fs/promises';
+import { hasModelSettings } from '../ops/models.mjs';
 import { modelSettings } from '../ops/set-model.mjs';
 import path from 'node:path';
 import net from 'node:net';
@@ -171,10 +172,11 @@ export async function assertNoOtherLiveOwner(dir, session, options) {
   }
   return current;
 }
-export async function vacantClaim(dir, session) {
+export async function vacantClaim(dir, session, { cold } = {}) {
   const current = await assertNoOtherLiveOwner(dir, session);
   if (current && (await ownerAlive(current.owner)))
     throw new OwnerFailure('LIVE_OWNER_UNREACHABLE');
+  if (cold && current?.noColdReacquire) throw new OwnerFailure('COLD_REACQUIRE_BLOCKED');
   return current;
 }
 export function newOwnerRecord(dir, session, kind, owner, handoff) {
@@ -197,8 +199,7 @@ export function newOwnerRecord(dir, session, kind, owner, handoff) {
 export async function reserveOwner(dir, session, kind, owner = undefined, handoff) {
   return registryTransaction(dir, async () => {
     if (!handoff) await assertSingleSessionFile(session.file);
-    const old = await vacantClaim(dir, session);
-    if (kind === 'rpc' && old?.noColdReacquire) throw new OwnerFailure('COLD_REACQUIRE_BLOCKED');
+    const old = await vacantClaim(dir, session, { cold: kind === 'rpc' });
     if (handoff && !(await ownerAlive(owner))) throw new OwnerFailure('HANDOFF_REQUESTER_GONE');
     const record = newOwnerRecord(dir, session, kind, owner ?? (await processIdentity()), handoff);
     if (old?.noColdReacquire) record.noColdReacquire = true;
@@ -589,7 +590,7 @@ export class AttachedRuntime {
       this.record.idleOnlySupported !== true
     )
       throw new OwnerFailure('HOST_ADMISSION_UNSUPPORTED');
-    if (hasPromptSettings(input)) {
+    if (hasModelSettings(input)) {
       // Owners accept settings and input as distinct operations. Keep the
       // observed selection in the receipt even if dispatch is later refused.
       selection.model_selection = await this.selectModel(model, {

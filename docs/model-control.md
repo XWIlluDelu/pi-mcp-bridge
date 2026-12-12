@@ -34,7 +34,9 @@ with `catalog_stage` and `catalog_reason` in [diagnostics](configuration.md#diag
 }
 ```
 
-Requires `send` and at least one of `model`, `thinking_level`, or `name`. Passing only `name` renames the session (without starting Pi if saved). Model/thinking success returns the actual selection:
+Requires `send` and at least one of `model`, `thinking_level`, or `name`. A name-only change can rename a saved session without launching Pi. A local pause blocks the write. Creation and rename both trim surrounding whitespace, replace each run of line breaks with a space and reject blank names.
+
+Model and thinking changes return the actual selection.
 
 ```json
 {
@@ -48,7 +50,7 @@ Thinking-only calls require a current model and act on it at execution. Selectio
 
 Busy selection is supported. Issued provider requests keep their captured settings; later provider calls, including continuations and queued input, use the current selection. Bridge serializes its own same-session mutations while independent native actions remain possible. Prompt preflight and concurrent Stop do not block selection. An unresolved setter blocks overlapping settings/input until it settles. Partial changes are not rolled back.
 
-Without a live owner, Bridge cold-resumes the saved session. Empty contexts
+Changing model or thinking level without a live owner starts Pi on the saved session. Empty contexts
 restore recorded model/thinking choices from the saved branch if available.
 Explicit native launch overrides take precedence.
 

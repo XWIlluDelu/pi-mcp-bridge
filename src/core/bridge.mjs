@@ -360,46 +360,36 @@ export class Bridge {
     }
   }
   notifySettled(sessionId, occurrence) {
-    const waiters = this.settlementWaiters.get(sessionId);
-    if (!waiters?.size) return;
-    for (const resolve of [...waiters]) resolve(occurrence);
+    for (const finish of this.settlementWaiters.get(sessionId) ?? []) finish(occurrence);
   }
-  async waitForSettlement(sessionId, waitMs, { runtime, baselineSequence } = {}) {
-    if (!waitMs || waitMs <= 0 || this.closing) return null;
-    if (runtime && !runtime.attached && runtime.settlementSequence > (baselineSequence ?? -1)) {
+  async waitForSettlement(sessionId, waitMs, { runtime, baselineSequence }) {
+    if (this.closing) return null;
+    if (!runtime.attached && runtime.settlementSequence > baselineSequence)
       return { settled: true };
-    }
-    const deadline = Date.now() + waitMs;
     return new Promise((resolve) => {
       let waiters = this.settlementWaiters.get(sessionId);
       if (!waiters) this.settlementWaiters.set(sessionId, (waiters = new Set()));
-      let done = false,
-        pollTimer;
+      let pollTimer;
       const finish = (occurrence) => {
-        if (done) return;
-        done = true;
+        if (!waiters.delete(finish)) return;
         clearTimeout(timer);
-        clearInterval(pollTimer);
-        waiters.delete(onSettled);
+        clearTimeout(pollTimer);
         if (!waiters.size) this.settlementWaiters.delete(sessionId);
         resolve(occurrence);
       };
-      const onSettled = (occurrence) => finish(occurrence);
-      waiters.add(onSettled);
-      const timer = setTimeout(() => finish(null), Math.max(1, deadline - Date.now()));
-      timer.unref();
-      // Fallback poll for external owners without completionSocket (e.g., hosts or directory-only companions).
-      if (runtime?.attached && !this.events.supports(runtime)) {
-        pollTimer = setInterval(async () => {
-          if (done || this.closing) return finish(null);
+      waiters.add(finish);
+      const timer = setTimeout(finish, waitMs, null).unref();
+      // A polled idle state carries no information about how the run ended.
+      if (!this.events.supports(runtime)) {
+        pollTimer = setTimeout(async () => {
           try {
             const { status } = await runtime.idleSnapshot();
-            if (status === 'idle') finish({ aborted: false });
+            if (status === 'idle') finish({ settled: true });
+            else if (waiters.has(finish)) pollTimer.refresh();
           } catch {
             finish(null);
           }
-        }, 200);
-        pollTimer.unref();
+        }, 200).unref();
       }
     });
   }
@@ -410,9 +400,7 @@ export class Bridge {
     // Freeze business admission before transport drain: already-dispatched
     // work finishes, queued mutations cannot start another writer.
     this.closing = true;
-    for (const waiters of this.settlementWaiters.values())
-      for (const resolve of [...waiters]) resolve(null);
-    this.settlementWaiters.clear();
+    for (const id of this.settlementWaiters.keys()) this.notifySettled(id, null);
     return (this.closePreparation ??= Promise.all([
       this.pool.prepareClose(),
       this.ownerControl?.close(),

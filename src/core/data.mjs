@@ -6,7 +6,7 @@ import {
   sessionKey,
   assertNativeDirectory,
   NATIVE_TRASH_DIR,
-  withReadInode,
+  withInode,
 } from './storage.mjs';
 import { scanSavedLines } from './lf-lines.mjs';
 // Cooperative storage boundary: reject aliases instead of changing public IDs.
@@ -32,15 +32,15 @@ export async function assertSingleSessionFile(file, { allowMissing = false } = {
   return stat;
 }
 
-export async function withSessionFile(file, read, protectedPath) {
+export async function withSessionFile(file, use, { protectedPath, append } = {}) {
   protectedPath ??= await sessionDirectory(file);
-  return withReadInode(
+  return withInode(
     file,
     (fd, stat) => {
       checkSessionStat(stat, protectedPath);
-      return read(fd, stat);
+      return use(fd, stat);
     },
-    'SESSION_FILE_ALIAS_NOT_ALLOWED',
+    { aliasError: 'SESSION_FILE_ALIAS_NOT_ALLOWED', append },
   );
 }
 function validateHeader(header) {
@@ -106,7 +106,7 @@ export function readSessionIdentity(file, protectedPath) {
         fileRevision: fileRevision(stat),
       };
     },
-    protectedPath,
+    { protectedPath },
   );
 }
 export async function validateExecutionCwd(cwd) {

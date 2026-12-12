@@ -4,7 +4,6 @@ import { utf16String } from '../mcp/schema.mjs';
 const identifier = utf16String(256).min(1);
 // Owner state carries complete native models. Project only the public identity.
 export const modelIdentity = z.object({ provider: identifier, id: identifier });
-export const modelSelectionSchema = modelIdentity.strict();
 export const thinkingLevelSchema = z.enum([
   'off',
   'minimal',
@@ -15,9 +14,11 @@ export const thinkingLevelSchema = z.enum([
   'max',
 ]);
 export const modelPreferenceFields = {
-  model: modelSelectionSchema.optional(),
+  model: modelIdentity.strict().optional(),
   thinking_level: thinkingLevelSchema.optional(),
 };
+export const hasModelSettings = ({ model, thinking_level }) =>
+  model !== undefined || thinking_level !== undefined;
 export const modelsSchema = z.strictObject({
   offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   limit: z.number().int().min(1).max(100).optional(),

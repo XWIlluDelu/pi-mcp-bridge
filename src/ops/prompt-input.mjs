@@ -1,8 +1,6 @@
 import { z } from 'zod';
 import { parseAs, utf16String } from '../mcp/schema.mjs';
-import { assertModelSelection, modelPreferenceFields } from './models.mjs';
-export const hasPromptSettings = (input) =>
-  input.model !== undefined || input.thinking_level !== undefined;
+import { assertModelSelection, hasModelSettings, modelPreferenceFields } from './models.mjs';
 
 // Fit a complete base64 prompt (including text/JSON overhead) into the existing
 // 8 MiB MCP/IPC request bound. No URL fetching or local-path access is implied.
@@ -72,7 +70,7 @@ export function promptInput({ text, images, model, thinking_level }) {
 export function attachedPromptInput(args, state) {
   const input = promptInput(parseAs(promptSchema, args, 'INVALID_PROMPT_INPUT'));
   if (!input) throw new Error('INVALID_ATTACHED_SEND');
-  if (hasPromptSettings(input)) throw new Error('MODEL_SELECTION_UNSUPPORTED');
+  if (hasModelSettings(input)) throw new Error('MODEL_SELECTION_UNSUPPORTED');
   if (!SEND_MODES.includes(args.mode)) throw new Error('INVALID_ATTACHED_SEND');
   if (args.expected) assertModelSelection(args.expected, state);
   return { text: input.text ?? '', images: input.images, mode: args.mode };

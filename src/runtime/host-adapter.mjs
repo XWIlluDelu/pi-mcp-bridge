@@ -89,8 +89,8 @@ export async function reserveHostSession({
     if (!sameSessionIdentity(await readSessionIdentity(target.file), target))
       fail('RUNTIME_SESSION_CHANGED');
   }
-  async function state() {
-    const value = await callbacks.state();
+  async function state(options) {
+    const value = await callbacks.state(options);
     assertNativeIdentity(value);
     await assertIdentity();
     return value;
@@ -163,7 +163,7 @@ export async function reserveHostSession({
     }
     const entryStopSequence = stopSequence,
       stoppingAtEntry = active('stop');
-    const observed = await state();
+    const observed = await state({ includeContextUsage: op === 'state' });
     if (active('reload') && !['state', 'read', 'read_features'].includes(op))
       fail('RELOAD_IN_PROGRESS');
     if (Object.hasOwn(ownerControlSchemas, op) && !ownerControlSchemas[op].safeParse(args).success)
@@ -174,7 +174,9 @@ export async function reserveHostSession({
         fail('STOP_IN_PROGRESS');
       if (phase !== 'ready') fail('RUNTIME_SESSION_CHANGED');
     };
-    if (op === 'state')
+    if (op === 'state') {
+      const usage = observed.contextUsage;
+      const finite = (value) => (Number.isFinite(value) ? value : null);
       return {
         ...identity,
         generation: record.generation,
@@ -186,6 +188,11 @@ export async function reserveHostSession({
         isCompacting: typeof observed.isCompacting === 'boolean' ? observed.isCompacting : null,
         isBashRunning: typeof observed.isBashRunning === 'boolean' ? observed.isBashRunning : null,
         pendingMessageCount: pendingMessages(observed),
+        contextUsage: usage && {
+          tokens: finite(usage.tokens),
+          contextWindow: finite(usage.contextWindow),
+          percent: finite(usage.percent),
+        },
         ...modelState(observed),
         capabilities: {
           send: true,
@@ -193,6 +200,7 @@ export async function reserveHostSession({
           stop: typeof callbacks.stop === 'function',
         },
       };
+    }
     if (op === 'read_features') {
       const features = callbacks.readFeatures
         ? assertReadFeatures(await callbacks.readFeatures())
