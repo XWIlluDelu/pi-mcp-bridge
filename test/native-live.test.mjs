@@ -1,4 +1,4 @@
-import { nativeOwner, fauxArgs } from './fixtures/native-owner.mjs';
+import { nativeOwner, fauxArgs, gatedExtension } from './fixtures/native-owner.mjs';
 import { until } from './fixtures/until.mjs';
 
 import test from 'node:test';
@@ -124,3 +124,48 @@ test(
     assert.notEqual(current.live.prompt_id, earlier.live.prompt_id);
   },
 );
+
+test('owned RPC waits for settlement, excludes commands from context and renames live sessions', async (t) => {
+  const f = await nativeOwner(t, {
+    async configure(options) {
+      const { config } = options;
+      config.grants[0].command = true;
+      config.piArgs.push(...fauxArgs);
+      await gatedExtension(options, "pi.registerCommand('demo', {handler: async () => {}})");
+    },
+  });
+
+  const sent = await f.bridge.send({
+    session_id: f.id,
+    text: 'Reply briefly',
+    wait_ms: 15000,
+  });
+  assert.equal(sent.status, 'started');
+  assert.equal(sent.settled, true);
+  assert.equal(sent.aborted, false);
+  assert.ok(sent.result?.text.length > 0);
+
+  const cmd = await f.bridge.command({
+    session_id: f.id,
+    command: 'echo probe-only',
+    exclude_from_context: true,
+  });
+  assert.equal(cmd.status, 'completed');
+  assert.match(cmd.output, /probe-only/);
+  const withCmd = await f.bridge.read({
+    session_id: f.id,
+    content: { command: 1, system: true },
+  });
+  assert.ok(withCmd.commands.some((cmd) => cmd.name === 'demo'));
+  const search = await f.bridge.read({ session_id: f.id, query: 'probe-only' });
+  assert.equal(search.commands, undefined);
+  const cmdRow = search.items.find((item) => item.type === 'command');
+  assert.ok(cmdRow);
+  const expanded = await f.bridge.read({ refs: [cmdRow.ref] });
+  assert.equal(expanded.items[0].in_model_context, false);
+
+  const renamed = await f.bridge.update_session({ session_id: f.id, name: 'Live Renamed' });
+  assert.equal(renamed.name, 'Live Renamed');
+  const listed = await f.bridge.list_sessions({ session_id: f.id });
+  assert.equal(listed.sessions[0].name, 'Live Renamed');
+});

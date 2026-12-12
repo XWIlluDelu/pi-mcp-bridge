@@ -28,10 +28,10 @@ rows with `text`, `ref`, source locators and optional titles or related refs.
 A shortened preview carries `truncated:true`. Reader `coverage` counts selection
 before search and pagination, for example `{type:"memory",selected:3,total:12}`.
 
-Expand up to eight refs from one session (including across captures) for frozen source content in original
-order and formatting. Pass `include_images:true` to append referenced image attachments (bounded) as MCP `image` content blocks. Duplicate refs expand once. An `operation` link opens
-a recorded nested tool call. Open a `source_context` link by itself for a fresh
-Session Context read at the verified historical leaf.
+Expand up to eight refs from one session. Each capture retains source order and formatting.
+Across captures, `view:"mixed"` puts the view and leaf on each item's `source`.
+Duplicate refs expand once. An `operation` link opens a recorded nested tool call.
+Open a `source_context` link alone for a fresh read at the verified historical leaf.
 
 Pass the next cursor from any page to `read` until it returns null. Cursors
 inherit selection. Use a fresh browse to change `range` or `content`. Each call
@@ -60,7 +60,7 @@ boundary rather than a recoverable user message.
 | `tool`          | `1`     | Last N logical tool operations per turn; call and paired result count once.                                                                                         |
 | `summary`       | `2`     | Background summaries, independent of turn range. Native active summaries form one group; positive values include that group. A reader counts its own summary items. |
 | `memory`        | `3`     | Reader memory items in its documented order/scope, independent of turn range. Native Session Context has no memory store.                                           |
-| `system`        | `false` | Native system instructions, sections, and (on a live owner) discoverable slash `commands`.                                                                          |
+| `system`        | `false` | Native system instructions and sections. Browsing a live owner includes slash `commands` that fit the first page. Search skips the command list.                    |
 | `command`       | `0`     | Last N native shell command records, independent of turns.                                                                                                          |
 | `native`        | `true`  | Other native/custom context in selected turns and global prefixes.                                                                                                  |
 
@@ -102,16 +102,16 @@ clears retention.
 
 ## Native source content
 
-Saved reads use Pi's parser and normalize in memory, discarding image bytes per
-record. Optional `history` reports skipped malformed lines and an unterminated
-tail. Duplicate entry IDs or a cycle on the requested branch make the read fail.
+Saved reads use Pi's parser and normalize in memory. Image retention is bounded
+and favors recent entries. Optional `history` reports skipped malformed lines
+and an unterminated tail. Duplicate entry IDs or a cycle on the requested branch make the read fail.
 Live owners project and sanitize the selected leaf with their loaded Pi
 SDK before transfer. Fork requests use a separate [raw snapshot](runtime.md#read-and-fork-boundaries).
 
 Expanded pages (`presentation:"source"`) preserve the captured leaf, entry,
 message and block positions, and `prompt_id`.
 
-- Images retain MIME type with `data_omitted:true` in JSON text; expanding `refs` with `include_images:true` appends bounded image bytes as MCP `image` content blocks.
+- Images retain MIME type and `data_omitted:true` in JSON. `include_images:true` adds up to four MCP image blocks (180 KiB of base64 total per response, including batches) within snapshot and wire budgets. Runtime observations keep only metadata.
 - Assistant blocks retain termination status. Shared errors can appear as
   `message_metadata`. Internal signatures, response IDs and provider usage
   are removed. Tool arguments and business details survive.

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { contextSelection } from './read-schema.mjs';
-import { READ_SNAPSHOT_LIMIT, ReadSnapshots } from './read-snapshots.mjs';
+import { imageKey, READ_SNAPSHOT_LIMIT, ReadSnapshots } from './read-snapshots.mjs';
 import { renderPreparedContextRead } from './read-render.mjs';
 import { navigationIndex, navigationRow, nestedCall } from './read-navigation.mjs';
 
@@ -49,7 +49,7 @@ export class ContextReadCache extends ReadSnapshots {
     const { entry } = args.refs ? this.reference(args.refs[0]) : this.lookup(args.cursor);
     return entry.identity.session_id;
   }
-  expand(refs, identity) {
+  expand(refs, identity, includeImages = false) {
     const resolved = refs.map((ref) => this.reference(ref));
     const expected = JSON.stringify(identity);
     if (resolved.some((r) => JSON.stringify(r.entry.identity) !== expected))
@@ -58,10 +58,14 @@ export class ContextReadCache extends ReadSnapshots {
       if (refs.length !== 1) throw new Error('INVALID_READ_REFERENCE');
       return { sourceRequest: resolved[0].document.request };
     }
-    for (const { token, entry } of resolved) this.touch(token, entry);
-    const units = [...Map.groupBy(resolved, ({ token }) => token).values()].flatMap((capture) => {
+    const captures = Map.groupBy(resolved, ({ token }) => token);
+    const mixed = captures.size > 1;
+    const images = [];
+    const units = [...captures.values()].flatMap((capture) => {
       const selected = new Map();
-      const { units } = capture[0].entry.snapshot;
+      const { token, entry } = capture[0];
+      this.touch(token, entry);
+      const { units, leaf_id, view = 'session' } = entry.snapshot;
       for (const { document } of capture) {
         if (document.positions) {
           for (const position of document.positions) selected.set(position, { position });
@@ -70,18 +74,25 @@ export class ContextReadCache extends ReadSnapshots {
       return [...selected.values()]
         .filter(({ position, ordinal }) => ordinal === undefined || !selected.has(position))
         .sort((a, b) => a.position - b.position || (a.ordinal ?? -1) - (b.ordinal ?? -1))
-        .map((source) => {
-          const { position, ordinal } = source;
-          if (ordinal === undefined) return units[position];
-          return {
-            type: 'nested_call',
-            source: { ...units[position].source, nested_call_index: ordinal },
-            nested_call: nestedCall(units, source),
-          };
+        .map((document) => {
+          const { position, ordinal } = document;
+          const unit = units[position];
+          const source = mixed ? { ...unit.source, leaf_id, view } : unit.source;
+          if (ordinal !== undefined)
+            return {
+              type: 'nested_call',
+              source: { ...source, nested_call_index: ordinal },
+              nested_call: nestedCall(units, document),
+            };
+          if (includeImages)
+            for (const image of entry.images?.[imageKey(source)] ?? []) images.push({ ...image });
+          return mixed ? { ...unit, source } : unit;
         });
     });
-    const { documents, order, query, ...snapshot } = resolved[0].entry.snapshot;
-    return { ...snapshot, units, presentation: 'source', expanded_refs: refs };
+    const { documents, order, query, ...snapshot } = mixed
+      ? { session_id: identity.session_id, view: 'mixed', source: 'references' }
+      : resolved[0].entry.snapshot;
+    return { ...snapshot, units, attachments: images, presentation: 'source', expanded_refs: refs };
   }
   get(args, identity) {
     const { position, entry } = this.lookup(args.cursor),
@@ -104,11 +115,8 @@ export class ContextReadCache extends ReadSnapshots {
     this.touch(position.token, entry);
     return { token: position.token, snapshot, cursor: position };
   }
-  render(
-    snapshot,
-    args,
-    { token = randomUUID(), cursor, identity, resultBudget, live, runtimeEvents, readPins } = {},
-  ) {
+  render(snapshot, args, options = {}) {
+    const { token = randomUUID(), identity, images, readPins, ...page } = options;
     let rows;
     if (snapshot.documents) {
       const ref = (index) => encodeHandle('ref', token, index);
@@ -119,17 +127,14 @@ export class ContextReadCache extends ReadSnapshots {
       };
     }
     const result = renderPreparedContextRead(snapshot, args, {
+      ...page,
       rows,
-      cursor,
       encode: (offset, part) => encodeHandle(token, offset, part),
-      resultBudget,
-      live,
-      runtimeEvents,
     });
     if (result.next_cursor || rows?.length) {
       if (
         !this.entries.has(token) &&
-        !this.insert(token, { snapshot, identity }, rows?.length ?? snapshot.units.length)
+        !this.insert(token, { snapshot, identity, images }, rows?.length ?? snapshot.units.length)
       )
         throw new Error('READ_SNAPSHOT_TOO_LARGE');
       if (readPins) {
@@ -142,7 +147,7 @@ export class ContextReadCache extends ReadSnapshots {
     }
     return result;
   }
-  navigate(snapshot, args, options, query) {
+  navigate({ images, ...snapshot }, args, options, query) {
     const capture = { ...snapshot, request: args };
     return this.render(
       {
@@ -152,7 +157,7 @@ export class ContextReadCache extends ReadSnapshots {
         query,
       },
       args,
-      options,
+      { ...options, images },
     );
   }
 }

@@ -69,7 +69,7 @@ export class PiRpc {
       this.ownerRecord = await reserveOwner(this.config.attachmentDir, this.session, 'rpc');
       // Capture the committed leaf before native startup can append its defaults.
       const { entries, leafId, byId } = await loadSavedSession(this.session, {
-        omitImageData: true,
+        maxImageChars: 0,
         sdk: await loadPiSdk(installation),
       });
       traceSessionBranch(entries, leafId, byId);

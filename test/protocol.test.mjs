@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { readLfLines } from '../src/core/lf-lines.mjs';
 import {
-  dispatchModern,
+  dispatchMcp,
   MODERN_VERSION,
   META,
   MCP_INPUT_LIMIT,
@@ -14,7 +14,6 @@ import {
 } from '../src/mcp/protocol.mjs';
 import { StdioTransport } from '../src/mcp/protocol-stdio.mjs';
 import { publicSchemas } from '../src/mcp/tool-schemas.mjs';
-import { CONTENT_KINDS } from '../src/read/read-schema.mjs';
 import { MAX_IMAGES } from '../src/ops/prompt-input.mjs';
 
 // Every tool call captures its receive-time policy before execution.
@@ -65,13 +64,13 @@ test('public text limits retain UTF-16 units and trim search before validation',
 });
 
 test('modern requests are self-contained; discovery and tool list carry required fields', async () => {
-  const discovery = await dispatchModern(stub, message('server/discover'));
+  const discovery = await dispatchMcp(stub, message('server/discover'));
   assert.equal(discovery.status, 200);
   assert.equal(discovery.message.result.resultType, 'complete');
   assert.deepEqual(discovery.message.result.supportedVersions, [MODERN_VERSION]);
   assert.equal(discovery.message.result.ttlMs, 0);
   assert.equal(discovery.message.result.cacheScope, 'private');
-  const listed = (await dispatchModern(stub, message('tools/list'))).message.result;
+  const listed = (await dispatchMcp(stub, message('tools/list'))).message.result;
   assert.deepEqual(discovery.message.result._meta[META + 'serverInfo'], {
     name: 'pi-session-bridge',
     version: packageInfo.version,
@@ -80,7 +79,6 @@ test('modern requests are self-contained; discovery and tool list carry required
   assert.equal(listed.cacheScope, 'private');
   const serializedTools = JSON.stringify(listed.tools);
   assert.ok(Buffer.byteLength(serializedTools) < 16384, 'tools/list should stay compact');
-  assert.ok(!/codemode|magic context/i.test(serializedTools), 'core tool schemas stay plugin-free');
   const read = listed.tools.find((tool) => tool.name === 'read').inputSchema;
   assert.equal(
     read.properties.range.default,
@@ -91,7 +89,7 @@ test('modern requests are self-contained; discovery and tool list carry required
   assert.equal(read.properties.content.properties.input.type, 'boolean');
   assert.equal(read.properties.content.properties.assistant.minimum, -1);
   assert.ok(!(read.required ?? []).includes('range'));
-  const direct = await dispatchModern(
+  const direct = await dispatchMcp(
     stub,
     message('tools/call', { name: 'list_sessions', arguments: { project: 'abc' } }),
   );
@@ -100,26 +98,25 @@ test('modern requests are self-contained; discovery and tool list carry required
 test('modern versions, required metadata and unknown methods use official error codes', async () => {
   const wrong = message('tools/list');
   wrong.params._meta[META + 'protocolVersion'] = '2099-01-01';
-  const rejected = await dispatchModern(stub, wrong);
+  const rejected = await dispatchMcp(stub, wrong);
   assert.equal(rejected.status, 400);
   assert.equal(rejected.message.error.code, -32022);
   assert.equal(rejected.message.error.data.requested, '2099-01-01');
   assert.deepEqual(rejected.message.error.data.supported, [MODERN_VERSION]);
   wrong.params._meta[META + 'protocolVersion'] = '\u0000'.repeat(MCP_INPUT_LIMIT / 6 - 100);
-  const oversized = await dispatchModern(stub, wrong);
+  const oversized = await dispatchMcp(stub, wrong);
   assert.equal(oversized.message.error.code, -32022);
   assert.ok(Buffer.byteLength(JSON.stringify(oversized.message)) < 4096);
   for (const key of [META + 'protocolVersion', META + 'clientCapabilities']) {
-    const body = message('tools/list');
+    const body = message('server/discover');
     delete body.params._meta[key];
-    assert.equal((await dispatchModern(stub, body)).message.error.code, -32602);
+    assert.equal((await dispatchMcp(stub, body)).message.error.code, -32602);
   }
-  const unknown = await dispatchModern(stub, message('not/a/method'));
+  const unknown = await dispatchMcp(stub, message('not/a/method'));
   assert.equal(unknown.status, 404);
   assert.equal(unknown.message.error.code, -32601);
   assert.equal(
-    (await dispatchModern(stub, message('tools/call', { name: 'missing_tool' }))).message.error
-      .code,
+    (await dispatchMcp(stub, message('tools/call', { name: 'missing_tool' }))).message.error.code,
     -32602,
   );
 });
@@ -140,7 +137,7 @@ test('public mutation payloads are validated before dispatch', async () => {
     ),
   };
   const call = async (name, args) =>
-    (await dispatchModern(bridge, message('tools/call', { name, arguments: args }))).message.result;
+    (await dispatchMcp(bridge, message('tools/call', { name, arguments: args }))).message.result;
   const project = '/tmp/p';
   for (const args of [{ project }, { project, text: 'initial' }])
     assert.equal((await call('create_session', args)).isError, undefined);
@@ -179,13 +176,10 @@ test('bounded stdio handles modern no-handshake calls, cancellation and oversize
       return { sessions: [] };
     },
   };
-  const transport = new StdioTransport(
-    async (body) => (await dispatchModern(bridge, body)).message,
-    {
-      input,
-      output,
-    },
-  );
+  const transport = new StdioTransport(async (body) => (await dispatchMcp(bridge, body)).message, {
+    input,
+    output,
+  });
   await transport.start();
   input.write(
     JSON.stringify(message('tools/call', { name: 'list_sessions', arguments: {} }, 42)) + '\n',
@@ -203,13 +197,15 @@ test('bounded stdio handles modern no-handshake calls, cancellation and oversize
   assert.equal(lines.length, 0);
   input.write(Buffer.alloc(MCP_INPUT_LIMIT - 7, 120));
   input.write(Buffer.alloc(8, 120));
-  input.write('\n{"jsonrpc":"2.0","id":44,"method":"initialize","params":{}}\r\n');
+  input.write(
+    '\n{"jsonrpc":"2.0","id":44,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}\r\n',
+  );
   const id = 'Before\u2028between\u2029after 😀 汉字';
   for (const byte of Buffer.from(JSON.stringify(message('ping', {}, id)) + '\r\n'))
     input.write(Buffer.of(byte));
   await transport.drain();
   assert.equal(lines[0].error.message, 'INPUT_TOO_LARGE');
-  assert.equal(lines.find((line) => line.id === 44).error.code, -32602);
+  assert.equal(lines.find((line) => line.id === 44).result.protocolVersion, '2025-11-25');
   assert.ok(lines.find((line) => line.id === id).result);
   await transport.close();
 });

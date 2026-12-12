@@ -155,7 +155,7 @@ async function updateSession(bridge, args, { target, requestContext, markForAuto
     : await bridge.pool.forRead(target);
   if (!runtime) {
     // Parse outside the registry mutex. Only append to the exact revision whose leaf we read.
-    const saved = await loadSavedSession(target, { omitImageData: true, config: bridge.config });
+    const saved = await loadSavedSession(target, { maxImageChars: 0, config: bridge.config });
     const entry = sessionNameEntry(args.name, saved.leafId);
     const dir = bridge.pool.attachmentDir;
     return registryTransaction(dir, async () => {

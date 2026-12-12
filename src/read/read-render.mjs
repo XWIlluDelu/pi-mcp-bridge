@@ -254,7 +254,7 @@ function* pageItems(units, preview, offset, part) {
 export function renderPreparedContextRead(
   snapshot,
   args,
-  { cursor, encode, resultBudget, live, runtimeEvents, rows } = {},
+  { cursor, encode, resultBudget, live, runtimeEvents, commands, rows } = {},
 ) {
   const start = cursor?.offset ?? 0,
     firstPart = cursor?.part ?? 0,
@@ -273,19 +273,7 @@ export function renderPreparedContextRead(
     ...(snapshot.query ? { query: snapshot.query, matches: units.length } : {}),
     ...(snapshot.expanded_refs ? { expanded_refs: snapshot.expanded_refs } : {}),
     ...(snapshot.history ? { history: snapshot.history } : {}),
-    ...(!cursor && snapshot.commands?.length ? { commands: snapshot.commands } : {}),
     live: null,
-  };
-  let base = {
-    ...required,
-    live: cursor || args.leaf_id !== undefined ? null : smallLive(live, Math.floor(max / 4)),
-    ...(snapshot.view !== 'runtime' &&
-    snapshot.view !== 'adapted' &&
-    !cursor &&
-    args.leaf_id === undefined &&
-    runtimeEvents
-      ? { runtime_events: boundRuntimeEvents(runtimeEvents, Math.min(4096, Math.floor(max / 4))) }
-      : {}),
   };
   const paging = (offset, part) => ({
     next_cursor: offset < units.length ? encode(offset, part) : null,
@@ -299,6 +287,24 @@ export function renderPreparedContextRead(
   const maxWireBytes = (resultBudget?.maxWireBytes ?? Infinity) - TOOL_FRAME_BYTES;
   const size = (value) => payloadSize(value, Boolean(resultBudget));
   const fits = ({ bytes, wireBytes }) => bytes <= maxBytes && wireBytes <= maxWireBytes;
+  let base = { ...required };
+  if (!cursor && args.leaf_id === undefined) {
+    const budget = Math.floor(maxBytes / 4);
+    base.live = smallLive(live, budget);
+    if (runtimeEvents && required.view === 'session')
+      base.runtime_events = boundRuntimeEvents(runtimeEvents, Math.min(4096, budget));
+  }
+  const empty = !units.length && { items: [], ...paging(0, 0) };
+  if (empty && !fits(size({ ...base, ...empty }))) base = { ...required };
+  if (commands?.length) {
+    const count = largestFittingSize(commands.length, (n) => {
+      const list = commands.slice(0, n);
+      return empty
+        ? fits(size({ ...base, ...empty, commands: list }))
+        : jsonBytes(list) <= maxBytes / 2;
+    });
+    if (count) base.commands = commands.slice(0, count);
+  }
   const requiredSize = size(required);
   let baseSize = size(base);
   const items = [];

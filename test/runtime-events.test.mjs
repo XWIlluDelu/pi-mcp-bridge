@@ -124,3 +124,22 @@ test('event retention and fresh read previews are bounded; cursor pages stay his
   assert.ok(reduced.items.length > 0, 'Committed history wins over optional previews');
   if (reduced.runtime_events) assert.equal(reduced.runtime_events.events.at(-1).sequence, 40);
 });
+
+test('runtime_events records cancelled extension UI dialog details', () => {
+  const events = new RuntimeEvents('gen-1');
+  events.recordUiCancelled(
+    {
+      method: 'select',
+      title: 'Choose deployment target',
+      message: 'Pick one environment',
+      options: ['staging', 'prod'],
+    },
+    'cancel_sent',
+  );
+  const snap = events.snapshot();
+  assert.equal(snap.events.length, 1);
+  assert.equal(snap.events[0].type, 'ui_cancelled');
+  assert.equal(snap.events[0].method, 'select');
+  assert.equal(snap.events[0].title, 'Choose deployment target');
+  assert.deepEqual(snap.events[0].options, ['staging', 'prod']);
+});

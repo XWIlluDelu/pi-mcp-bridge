@@ -4,9 +4,7 @@ import { loadPiSdk, piDependencyEntry, loadPiAi } from '../../src/runtime/pi-ins
 import { installation } from './pi-installation.mjs';
 export { installation } from './pi-installation.mjs';
 export const sdkEntry = pathToFileURL(installation.sdkEntry).href;
-export const aiEntry = pathToFileURL(
-  await piDependencyEntry(installation, '@earendil-works/pi-ai'),
-).href;
+const aiEntry = pathToFileURL(await piDependencyEntry(installation, '@earendil-works/pi-ai')).href;
 export const sdk = await loadPiSdk(installation);
 export const {
   AgentSession,

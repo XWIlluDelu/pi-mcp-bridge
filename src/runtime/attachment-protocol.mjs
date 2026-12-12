@@ -120,20 +120,6 @@ export const nativeSnapshot = (manager) => ({
   leafId: manager.getLeafId(),
 });
 
-function summarizeCommands(commands) {
-  if (!Array.isArray(commands)) return undefined;
-  return commands
-    .filter((cmd) => typeof cmd?.name === 'string' && cmd.name.length <= 128)
-    .slice(0, 128)
-    .map((cmd) => ({
-      name: cmd.name,
-      ...(typeof cmd.source === 'string' ? { source: cmd.source.slice(0, 32) } : {}),
-      ...(typeof cmd.description === 'string' && cmd.description
-        ? { description: cmd.description.slice(0, 160) }
-        : {}),
-    }));
-}
-
 export function nativeOwnerRead(pi, binding, request, ctx, observers, buildSessionProjection) {
   const manager = ctx.sessionManager;
   if (request.op === 'read_features')
@@ -150,9 +136,16 @@ export function nativeOwnerRead(pi, binding, request, ctx, observers, buildSessi
     body,
     { buildSessionProjection, readAdapters: request.readAdapters },
   );
-  if (body.content?.system === true && typeof pi.getCommands === 'function') {
-    const commands = summarizeCommands(pi.getCommands());
-    if (commands?.length) result.commands = commands;
+  if (body.content?.system && !body.search_query) {
+    result.commands = pi
+      .getCommands()
+      .filter(({ name }) => name.length <= 128)
+      .slice(0, 128)
+      .map(({ name, source, description }) => ({
+        name,
+        source,
+        description: description?.slice(0, 160),
+      }));
   }
   return result;
 }

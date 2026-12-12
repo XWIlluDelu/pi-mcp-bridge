@@ -5,6 +5,7 @@ import { executeBatch } from './batch.mjs';
 import { diagnostics, diagnosticRef } from '../core/diagnostics.mjs';
 import { toolFailure } from '../core/errors.mjs';
 import { readBoundedBytes } from '../core/storage.mjs';
+import { MAX_IMAGE_CHARS, READ_IMAGES } from '../read/read-snapshots.mjs';
 import { MCP_RESPONSE_LIMIT } from './response-budget.mjs';
 import { EventError } from '../events/events.mjs';
 
@@ -19,7 +20,6 @@ const SUPPORTED_VERSIONS = [MODERN_VERSION];
 const SERVER_INFO = { name: 'pi-session-bridge', version: packageInfo.version };
 export const META = 'io.modelcontextprotocol/';
 export const MCP_INPUT_LIMIT = 8 * 1024 * 1024;
-export const MCP_EXTRA_CONTENT = Symbol('pi-mcp-bridge.extra-content');
 const decoder = new TextDecoder('utf-8', { fatal: true });
 export const parseJson = (bytes) => JSON.parse(decoder.decode(bytes));
 export async function readJson(stream, limit, tooLarge) {
@@ -82,11 +82,17 @@ const recoveryByCode = {
   OWNER_COMPONENT_UPDATE_REQUIRED: ownerRecovery,
 };
 function toolResult(result) {
-  const extra = Array.isArray(result?.[MCP_EXTRA_CONTENT]) ? result[MCP_EXTRA_CONTENT] : [];
-  return {
-    content: [{ type: 'text', text: JSON.stringify(result) }, ...extra],
-    structuredContent: result,
-  };
+  const content = [{ type: 'text', text: JSON.stringify(result) }];
+  let remaining = MAX_IMAGE_CHARS;
+  for (const item of result?.results ?? [{ result }]) {
+    for (const image of item.result?.[READ_IMAGES] ?? []) {
+      if (content.length > 4) break;
+      if (image.data.length > remaining) continue;
+      remaining -= image.data.length;
+      content.push(image);
+    }
+  }
+  return { content, structuredContent: result };
 }
 function toolError(code, extra = {}) {
   const recovery = recoveryByCode[code];
@@ -180,7 +186,7 @@ function success(id, result, modern = true) {
       message = envelope(
         toolError('RESPONSE_TOO_LARGE', {
           recovery:
-            'OUTCOME_UNKNOWN; inspect list/read or request a smaller read. Do not automatically resubmit mutations.',
+            'OUTCOME_UNKNOWN; inspect list_sessions/read or request a smaller read. Do not automatically resubmit mutations.',
         }),
       );
   }
@@ -189,39 +195,66 @@ function success(id, result, modern = true) {
 
 export function isModernRequest(body, headers) {
   if (!body || typeof body !== 'object') return false;
-  if (body.method === 'server/discover' || body.method?.startsWith?.('events/')) return true;
+  if (
+    body.method === 'server/discover' ||
+    (typeof body.method === 'string' && body.method.startsWith('events/'))
+  )
+    return true;
   if (body.params?._meta && Object.hasOwn(body.params._meta, META + 'protocolVersion')) return true;
   if (headers?.['mcp-protocol-version']?.[0] === MODERN_VERSION) return true;
   if (headers?.['mcp-method'] !== undefined) return true;
   return false;
 }
 
-export async function dispatchModern(bridge, body, options = {}) {
-  if (!isRpcRequest(body) || body.id === undefined)
+export async function dispatchMcp(bridge, body, options = {}) {
+  const modern = isModernRequest(body, options.headers);
+  if (!isRpcRequest(body) || (modern && body.id === undefined))
     return { status: 400, message: rpcError(null, -32600, 'Invalid request') };
-  const { id, params, method } = body;
+  const { id, params = {}, method } = body;
+  if (id === undefined) return { status: 202, message: null };
   const reject = (code, reason, data, status = 400) => ({
     status,
     message: rpcError(id, code, reason, data),
   });
-  if (options.headers && !validModernHeaders(body, options.headers))
-    return reject(-32020, 'Header mismatch');
-  const meta = params?._meta;
-  const version = meta?.[META + 'protocolVersion'];
-  const client = meta?.[META + 'clientInfo'];
-  if (
-    !object(meta) ||
-    typeof version !== 'string' ||
-    !object(meta[META + 'clientCapabilities']) ||
-    (client !== undefined &&
-      (!object(client) || typeof client.name !== 'string' || typeof client.version !== 'string'))
-  )
-    return reject(-32602, 'Required per-request protocol metadata is missing or malformed');
-  if (version !== MODERN_VERSION)
-    return reject(-32022, 'Unsupported protocol version', {
-      supported: SUPPORTED_VERSIONS,
-      requested: version.slice(0, 64),
-    });
+  if (modern) {
+    if (options.headers && !validModernHeaders(body, options.headers))
+      return reject(-32020, 'Header mismatch');
+    const meta = params._meta;
+    const version = meta?.[META + 'protocolVersion'];
+    const client = meta?.[META + 'clientInfo'];
+    if (
+      !object(meta) ||
+      typeof version !== 'string' ||
+      !object(meta[META + 'clientCapabilities']) ||
+      (client !== undefined &&
+        (!object(client) || typeof client.name !== 'string' || typeof client.version !== 'string'))
+    )
+      return reject(-32602, 'Required per-request protocol metadata is missing or malformed');
+    if (version !== MODERN_VERSION)
+      return reject(-32022, 'Unsupported protocol version', {
+        supported: SUPPORTED_VERSIONS,
+        requested: version.slice(0, 64),
+      });
+  } else {
+    const headerVersion = options.headers?.['mcp-protocol-version'];
+    if (
+      headerVersion &&
+      (headerVersion.length !== 1 || !LEGACY_VERSIONS.includes(headerVersion[0]))
+    )
+      return reject(-32022, 'Unsupported protocol version', {
+        supported: [...SUPPORTED_VERSIONS, ...LEGACY_VERSIONS],
+        requested: String(headerVersion[0] ?? '').slice(0, 64),
+      });
+    if (method === 'initialize') {
+      const requested = params.protocolVersion;
+      const protocolVersion = LEGACY_VERSIONS.includes(requested) ? requested : LEGACY_VERSIONS[0];
+      return success(
+        id,
+        { protocolVersion, capabilities: { tools: {} }, serverInfo: SERVER_INFO },
+        false,
+      );
+    }
+  }
   switch (method) {
     case 'server/discover':
       return success(id, {
@@ -241,10 +274,14 @@ export async function dispatchModern(bridge, body, options = {}) {
         return reject(-32603, 'REQUEST_FAILED', undefined, 500);
       }
     case 'ping':
-      return success(id, {});
+      return success(id, {}, modern);
     case 'tools/list':
       if (params.cursor !== undefined) return reject(-32602, 'Invalid cursor');
-      return success(id, { tools: toolDefinitions(), ttlMs: 0, cacheScope: 'private' });
+      return success(
+        id,
+        { tools: toolDefinitions(), ...(modern && { ttlMs: 0, cacheScope: 'private' }) },
+        modern,
+      );
     case 'tools/call':
       if (
         typeof params.name !== 'string' ||
@@ -255,72 +292,11 @@ export async function dispatchModern(bridge, body, options = {}) {
       return success(
         id,
         await callBridgeTool(bridge, params.name, params.arguments, { ...options, requestId: id }),
+        modern,
       );
     default:
       return reject(-32601, 'Method not found', undefined, 404);
   }
-}
-
-async function dispatchLegacy(bridge, body, options = {}) {
-  if (!isRpcRequest(body))
-    return { status: 400, message: rpcError(null, -32600, 'Invalid request') };
-  const { id, params = {}, method } = body;
-  // Standard MCP notifications (e.g. notifications/initialized, notifications/cancelled) have no id.
-  if (id === undefined) return { status: 202, message: null };
-  const reject = (code, reason, data, status = 400) => ({
-    status,
-    message: rpcError(id, code, reason, data),
-  });
-  const headerVersion = options.headers?.['mcp-protocol-version'];
-  if (headerVersion !== undefined) {
-    if (headerVersion.length !== 1 || !LEGACY_VERSIONS.includes(headerVersion[0]))
-      return reject(-32022, 'Unsupported protocol version', {
-        supported: [...SUPPORTED_VERSIONS, ...LEGACY_VERSIONS],
-        requested: String(headerVersion[0] ?? '').slice(0, 64),
-      });
-  }
-  switch (method) {
-    case 'initialize': {
-      const requested = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
-      const protocolVersion = LEGACY_VERSIONS.includes(requested) ? requested : LEGACY_VERSIONS[0];
-      return success(
-        id,
-        {
-          protocolVersion,
-          capabilities: { tools: {} },
-          serverInfo: SERVER_INFO,
-        },
-        false,
-      );
-    }
-    case 'ping':
-      return success(id, {}, false);
-    case 'tools/list':
-      if (params.cursor !== undefined) return reject(-32602, 'Invalid cursor');
-      return success(id, { tools: toolDefinitions() }, false);
-    case 'tools/call':
-      if (
-        typeof params.name !== 'string' ||
-        (params.arguments !== undefined && !object(params.arguments))
-      )
-        return reject(-32602, 'Malformed tool call');
-      if (!toolNames.includes(params.name)) return reject(-32602, 'Unknown tool');
-      return success(
-        id,
-        await callBridgeTool(bridge, params.name, params.arguments, { ...options, requestId: id }),
-        false,
-      );
-    default:
-      return reject(-32601, 'Method not found', undefined, 404);
-  }
-}
-
-// Unified MCP dispatcher: supports both 2026-07-28 per-request stateless MCP
-// (ChatGPT/Dots/Events) and standard MCP initialize-based clients (Claude, Cursor, Pi).
-export function dispatchMcp(bridge, body, options = {}) {
-  return isModernRequest(body, options.headers)
-    ? dispatchModern(bridge, body, options)
-    : dispatchLegacy(bridge, body, options);
 }
 
 function modernHeaderFields(body) {

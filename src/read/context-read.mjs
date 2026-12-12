@@ -11,7 +11,12 @@ import {
   assistantFailed,
 } from './read-navigation.mjs';
 import { READ_PAGE_LIMIT, boundedFields, pick, smallLive } from './read-render.mjs';
-import { READ_SNAPSHOT_LIMIT, readSnapshotBytes } from './read-snapshots.mjs';
+import {
+  MAX_IMAGE_CHARS,
+  imageKey,
+  READ_SNAPSHOT_LIMIT,
+  readSnapshotBytes,
+} from './read-snapshots.mjs';
 
 // Change only when the live read request/snapshot semantics become incompatible.
 export const READ_CONTRACT = 'pi-bridge-read-v2';
@@ -371,6 +376,31 @@ function entryRelations({ byId, ancestry, end }, ids) {
   );
 }
 
+// Keep attachments separate from renderable units and never consult raw history for a ref.
+function projectedImages(projection, { units, accountedBytes }) {
+  let images;
+  for (let i = units.length - 1; i >= 0; i--) {
+    const { source, block, message } = units[i];
+    if (block?.type !== 'image' && !Array.isArray(message?.content)) continue;
+    const { entry_index, message_index, block_index } = source;
+    const content = projection.entries[entry_index].messages[message_index].content;
+    for (const part of block ? [content[block_index]] : content) {
+      if (
+        part?.type !== 'image' ||
+        typeof part.data !== 'string' ||
+        part.data.length > MAX_IMAGE_CHARS ||
+        typeof part.mimeType !== 'string'
+      )
+        continue;
+      const image = pick(part, ['type', 'mimeType', 'data']);
+      accountedBytes += readSnapshotBytes(image, 1);
+      if (accountedBytes > READ_SNAPSHOT_LIMIT) return images;
+      ((images ??= {})[imageKey(source)] ??= []).push(image);
+    }
+  }
+  return images;
+}
+
 export function prepareContextRead(data, rawArgs, { buildSessionProjection, readAdapters = [] }) {
   // Internal owner acquisition predicate. Public search supplies it only after
   // validating its own schema; public read does not accept this field.
@@ -393,11 +423,8 @@ export function prepareContextRead(data, rawArgs, { buildSessionProjection, read
         : args.leaf_id;
   const branch = traceSessionBranch(data.entries, leaf, data.byId);
   if (leaf !== null && !branch.ancestry.has(leaf)) throw new Error('ENTRY_NOT_FOUND');
-  const selected = selectTimeline(
-      buildSessionProjection(data.entries, leaf, branch.byId),
-      selection,
-      validateReadAdapters(readAdapters),
-    ),
+  const projection = buildSessionProjection(data.entries, leaf, branch.byId);
+  const selected = selectTimeline(projection, selection, validateReadAdapters(readAdapters)),
     target = { units: [], accountedBytes: 0 };
   if (search_query === undefined) {
     for (const record of selected.records) appendSnapshotUnit(target, cleanRecord(record));
@@ -421,6 +448,7 @@ export function prepareContextRead(data, rawArgs, { buildSessionProjection, read
     ...(requestedEntries ? { entry_relations: entryRelations(branch, requestedEntries) } : {}),
     ...(search_query !== undefined ? { search_query } : {}),
     units: target.units,
+    images: projectedImages(projection, target),
     ...(data.history ? { history: data.history } : {}),
     live: args.leaf_id === undefined ? cleanLive(data.live, selection, selected) : null,
   };
