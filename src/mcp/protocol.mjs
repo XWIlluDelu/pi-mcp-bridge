@@ -5,6 +5,7 @@ import { executeBatch } from './batch.mjs';
 import { diagnostics, diagnosticRef } from '../core/diagnostics.mjs';
 import { toolFailure } from '../core/errors.mjs';
 import { readBoundedBytes } from '../core/storage.mjs';
+import { READ_IMAGES } from '../read/read-snapshots.mjs';
 import { MCP_RESPONSE_LIMIT } from './response-budget.mjs';
 import { EventError } from '../events/events.mjs';
 
@@ -19,7 +20,6 @@ const SUPPORTED_VERSIONS = [MODERN_VERSION];
 const SERVER_INFO = { name: 'pi-session-bridge', version: packageInfo.version };
 export const META = 'io.modelcontextprotocol/';
 export const MCP_INPUT_LIMIT = 8 * 1024 * 1024;
-export const MCP_EXTRA_CONTENT = Symbol('pi-mcp-bridge.extra-content');
 const decoder = new TextDecoder('utf-8', { fatal: true });
 export const parseJson = (bytes) => JSON.parse(decoder.decode(bytes));
 export async function readJson(stream, limit, tooLarge) {
@@ -82,7 +82,7 @@ const recoveryByCode = {
   OWNER_COMPONENT_UPDATE_REQUIRED: ownerRecovery,
 };
 function toolResult(result) {
-  const extra = Array.isArray(result?.[MCP_EXTRA_CONTENT]) ? result[MCP_EXTRA_CONTENT] : [];
+  const extra = result?.[READ_IMAGES] ?? [];
   return {
     content: [{ type: 'text', text: JSON.stringify(result) }, ...extra],
     structuredContent: result,

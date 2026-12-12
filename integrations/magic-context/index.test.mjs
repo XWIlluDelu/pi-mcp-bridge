@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import module, { createMagicContextReader } from './index.mjs';
 import { captureSessionRead, SessionReaders } from '../../src/compat/session-readers.mjs';
+import { contextSelection } from '../../src/read/read-schema.mjs';
 import { ContextReadCache } from '../../src/read/read-cache.mjs';
 import { prepareContextRead } from '../../src/read/context-read.mjs';
 import { buildSessionProjection } from '../../test/fixtures/pi.mjs';
@@ -44,6 +45,7 @@ async function fixture(t) {
     session: { id: 'ps_public', native_id: 'native-public', cwd },
     owner: { available: false, commands: [], tools: [] },
     request: {},
+    selection: contextSelection(),
     nativeRead: async ({ entry_ids } = {}) => ({
       units: [],
       leaf_id: null,
@@ -219,7 +221,7 @@ test('stored summaries use existing MC tiers and source relationships without da
   assert.equal(await reader.matches(f.context), true);
   const result = await reader.read({
     ...f.context,
-    request: { content: { summary: -1, memory: -1 } },
+    selection: contextSelection({ content: { summary: -1, memory: -1 } }),
   });
   assert.equal(result.native, true);
   assert.deepEqual(
@@ -305,7 +307,12 @@ test('default MC reads exclude known other-branch summaries before limiting, whi
         { buildSessionProjection },
       );
     };
-    return captureSessionRead(reader, { ...f.context, request, nativeRead }, request);
+    return captureSessionRead([reader], {
+      ...f.context,
+      request,
+      selection: contextSelection(request),
+      nativeRead,
+    });
   };
   const omitted = await capture(0);
   assert.deepEqual(omitted.reader.coverage[0], { type: 'summary', selected: 0, total: 6 });

@@ -8,6 +8,7 @@ import {
   NATIVE_TRASH_DIR,
   withInode,
 } from './storage.mjs';
+import { READ_SNAPSHOT_LIMIT, readSnapshotBytes } from '../read/read-snapshots.mjs';
 import { scanSavedLines } from './lf-lines.mjs';
 // Cooperative storage boundary: reject aliases instead of changing public IDs.
 // Checks do not exclude concurrent filesystem edits by the same Unix owner.
@@ -119,26 +120,37 @@ export async function validateExecutionCwd(cwd) {
     throw new Error('EXECUTION_CWD_UNAVAILABLE');
   }
 }
-export async function loadSession(file, { omitImageData = false, config, sdk } = {}) {
+export async function loadSession(file, { maxImageChars = Infinity, config, sdk } = {}) {
   const { parseSessionEntries, migrateSessionEntries, CURRENT_SESSION_VERSION } =
     sdk ?? (await nativeSdk(config));
   const entries = [];
-  let skipped = 0;
+  const images = new Map();
+  let imageBytes = 0,
+    skipped = 0;
   const parse = (line) => {
     if (!line.trim()) return;
     const parsed = parseSessionEntries(line);
     if (!parsed.length) skipped++;
     for (const entry of parsed) {
-      if (omitImageData) {
-        // Projection drops native image bytes. Raw fork snapshots retain them.
-        const content =
-          entry.type === 'message'
-            ? entry.message?.content
-            : entry.type === 'custom_message'
-              ? entry.content
-              : null;
-        for (const block of Array.isArray(content) ? content : [])
-          if (block?.type === 'image') delete block.data;
+      if (maxImageChars !== Infinity) {
+        const content = entry.message?.content ?? entry.replacement?.content ?? entry.content;
+        // Bound even unselected history until Pi has resolved edits and branches.
+        for (const block of Array.isArray(content) ? content : []) {
+          if (block?.type !== 'image' || typeof block.data !== 'string') continue;
+          if (!maxImageChars || block.data.length > maxImageChars) {
+            delete block.data;
+            continue;
+          }
+          const cost = readSnapshotBytes(block.data, 1);
+          images.set(block, cost);
+          imageBytes += cost;
+          while (imageBytes > READ_SNAPSHOT_LIMIT) {
+            const [oldest, bytes] = images.entries().next().value;
+            delete oldest.data;
+            images.delete(oldest);
+            imageBytes -= bytes;
+          }
+        }
       }
       entries.push(entry);
     }

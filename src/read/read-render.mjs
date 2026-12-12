@@ -254,7 +254,7 @@ function* pageItems(units, preview, offset, part) {
 export function renderPreparedContextRead(
   snapshot,
   args,
-  { cursor, encode, resultBudget, live, runtimeEvents, rows } = {},
+  { cursor, encode, resultBudget, live, runtimeEvents, commands, rows } = {},
 ) {
   const start = cursor?.offset ?? 0,
     firstPart = cursor?.part ?? 0,
@@ -273,7 +273,6 @@ export function renderPreparedContextRead(
     ...(snapshot.query ? { query: snapshot.query, matches: units.length } : {}),
     ...(snapshot.expanded_refs ? { expanded_refs: snapshot.expanded_refs } : {}),
     ...(snapshot.history ? { history: snapshot.history } : {}),
-    ...(!cursor && snapshot.commands?.length ? { commands: snapshot.commands } : {}),
     live: null,
   };
   let base = {
@@ -299,6 +298,13 @@ export function renderPreparedContextRead(
   const maxWireBytes = (resultBudget?.maxWireBytes ?? Infinity) - TOOL_FRAME_BYTES;
   const size = (value) => payloadSize(value, Boolean(resultBudget));
   const fits = ({ bytes, wireBytes }) => bytes <= maxBytes && wireBytes <= maxWireBytes;
+  if (commands?.length) {
+    const count = largestFittingSize(
+      commands.length,
+      (n) => jsonBytes(commands.slice(0, n)) <= maxBytes / 2,
+    );
+    base.commands = commands.slice(0, count);
+  }
   const requiredSize = size(required);
   let baseSize = size(base);
   const items = [];

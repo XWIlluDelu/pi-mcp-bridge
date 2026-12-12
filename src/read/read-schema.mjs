@@ -18,8 +18,8 @@ export function contentKind(kind) {
 }
 // UTF-8 budget for one structured read page when max_bytes is omitted.
 export const DEFAULT_READ_BYTES = 24000;
-export const DEFAULT_RANGE = Object.freeze({ recent: 3, earliest: 0 });
-export const DEFAULT_CONTENT = Object.freeze({
+const DEFAULT_RANGE = Object.freeze({ recent: 3, earliest: 0 });
+const DEFAULT_CONTENT = Object.freeze({
   input: true,
   assistant: -1,
   thinking: 1,
@@ -36,32 +36,21 @@ export const ALL_CONTENT = Object.freeze(
     CONTENT_KINDS.map((kind) => [kind, typeof DEFAULT_CONTENT[kind] === 'boolean' ? true : -1]),
   ),
 );
-const rangeSchema = z
-  .object({
-    recent: count.optional(),
-    earliest: count.optional(),
-  })
-  .strict();
-const contentSchema = z
-  .object({
-    input: z.boolean().optional(),
-    assistant: count.optional(),
-    thinking: count.optional(),
-    tool: count.optional(),
-    summary: count.optional(),
-    memory: count.optional(),
-    system: z.boolean().optional(),
-    command: count.optional(),
-    native: z.boolean().optional(),
-  })
-  .strict();
+const rangeSchema = z.strictObject({ recent: count.optional(), earliest: count.optional() });
+const contentSchema = z.strictObject(
+  Object.fromEntries(
+    CONTENT_KINDS.map((kind) => [
+      kind,
+      (ALL_CONTENT[kind] === true ? z.boolean() : count).optional(),
+    ]),
+  ),
+);
 
-const view = z.enum(['session', 'runtime']);
 export const readSchema = z
-  .object({
+  .strictObject({
     session_id: utf16String(256).min(1).optional(),
     query: utf16String(2048, { trim: true }).min(1).optional(),
-    view: view.optional(),
+    view: z.enum(['session', 'runtime']).optional(),
     range: rangeSchema.optional(),
     content: contentSchema.optional(),
     leaf_id: utf16String(128).min(1).nullable().optional(),
@@ -70,7 +59,6 @@ export const readSchema = z
     include_images: z.boolean().optional(),
     max_bytes: z.number().int().min(4096).max(65536).optional(),
   })
-  .strict()
   .refine(
     (args) => args.session_id !== undefined || args.cursor !== undefined || args.refs !== undefined,
     {

@@ -11,7 +11,7 @@ import { launchProfile, nativeSdk } from '../runtime/pi-installation.mjs';
 import { diagnostics } from './diagnostics.mjs';
 import { nativeReadFeatures } from '../read/read-features.mjs';
 import { pick } from '../read/read-render.mjs';
-import { MCP_EXTRA_CONTENT } from '../mcp/protocol.mjs';
+import { MAX_IMAGE_CHARS, READ_IMAGES } from '../read/read-snapshots.mjs';
 
 // A read-only operation waits for an admitted auto-release to finish, then
 // reselects the current owner under the same request policy.
@@ -28,7 +28,7 @@ export async function readableOwner(bridge, session, requestContext) {
 async function acquireNativeRead(bridge, session, runtime, args) {
   if (runtime) return runtime.read(args);
   const sdk = await nativeSdk(bridge.config, launchProfile(bridge.config).env);
-  session = await loadSavedSession(session, { omitImageData: true, sdk });
+  session = await loadSavedSession(session, { maxImageChars: MAX_IMAGE_CHARS, sdk });
   return prepareContextRead(session, args, {
     buildSessionProjection: sdk.buildSessionProjection,
     readAdapters: bridge.compatibilityServices.readInputs.snapshot(),
@@ -163,47 +163,6 @@ async function getHealth(bridge, { session_id } = {}, { requestContext }) {
   };
 }
 
-const MAX_RETURNED_IMAGES = 4;
-const MAX_RETURNED_IMAGE_CHARS = 180 * 1024;
-
-async function extractRefImages(bridge, target, units, requestContext) {
-  const entryIds = new Set();
-  for (const unit of units) {
-    const hasOmitted =
-      unit.block?.type === 'image' ||
-      (Array.isArray(unit.message?.content) &&
-        unit.message.content.some((block) => block?.type === 'image'));
-    if (hasOmitted && typeof unit.source?.entry_id === 'string') entryIds.add(unit.source.entry_id);
-  }
-  if (!entryIds.size) return [];
-  const { session, runtime } = await readableOwner(bridge, target, requestContext);
-  const raw = runtime
-    ? runtime.attached
-      ? await runtime.snapshot()
-      : await runtime.entries()
-    : await loadSavedSession(session, { omitImageData: false, config: bridge.config });
-  const images = [];
-  let totalChars = 0;
-  for (const entry of raw.entries ?? []) {
-    if (!entryIds.has(entry?.id)) continue;
-    const content = entry.message?.content;
-    if (!Array.isArray(content)) continue;
-    for (const block of content) {
-      if (
-        block?.type !== 'image' ||
-        typeof block.data !== 'string' ||
-        typeof block.mimeType !== 'string'
-      )
-        continue;
-      if (images.length >= MAX_RETURNED_IMAGES) return images;
-      if (totalChars + block.data.length > MAX_RETURNED_IMAGE_CHARS) continue;
-      totalChars += block.data.length;
-      images.push({ type: 'image', data: block.data, mimeType: block.mimeType });
-    }
-  }
-  return images;
-}
-
 async function readSession(bridge, args, { requestContext, resultBudget, readPins }) {
   // Routing metadata only. Cached content is accessed after authorization and
   // today's canonical path/native identity check; a cursor is never a grant.
@@ -217,7 +176,11 @@ async function readSession(bridge, args, { requestContext, resultBudget, readPin
   };
   const renderOptions = { identity, resultBudget, readPins };
   if (args.refs) {
-    const snapshot = bridge.readCache.expand(args.refs, identity);
+    const { attachments, ...snapshot } = bridge.readCache.expand(
+      args.refs,
+      identity,
+      args.include_images,
+    );
     if (snapshot.sourceRequest)
       return bridge.read(
         { ...snapshot.sourceRequest, max_bytes: args.max_bytes },
@@ -228,12 +191,7 @@ async function readSession(bridge, args, { requestContext, resultBudget, readPin
       { max_bytes: args.max_bytes },
       renderOptions,
     );
-    if (args.include_images) {
-      const images = await extractRefImages(bridge, target, snapshot.units, requestContext).catch(
-        () => [],
-      );
-      if (images.length) rendered[MCP_EXTRA_CONTENT] = images;
-    }
+    if (attachments.length) rendered[READ_IMAGES] = attachments;
     return rendered;
   }
   if (args.cursor) {
@@ -274,7 +232,7 @@ async function readSession(bridge, args, { requestContext, resultBudget, readPin
       }
     }
     if (retained && captured.observation.available) {
-      const saved = await loadSavedSession(s, { omitImageData: true, config: bridge.config });
+      const saved = await loadSavedSession(s, { maxImageChars: 0, config: bridge.config });
       if (runtimeObservation) saved.leafId = runtimeObservation.observation.current_leaf_id;
       captured = checkObservation(captured, saved, { ownerActive: false });
     }
@@ -298,9 +256,7 @@ async function readSession(bridge, args, { requestContext, resultBudget, readPin
           nativeRead,
         };
         const selected = await readers.select(context);
-        return selected.length
-          ? captureSessionRead(selected, context, args, searchQuery)
-          : nativeRead();
+        return selected.length ? captureSessionRead(selected, context, searchQuery) : nativeRead();
       };
       // Keep the owner through feature discovery and the reader's full capture.
       captured = runtime instanceof PiRpc ? await runtime.observeRead(acquire) : await acquire();
@@ -314,30 +270,29 @@ async function readSession(bridge, args, { requestContext, resultBudget, readPin
     bridge.pool.instances.get(id) === runtime
   )
     bridge.pool.observations.put(current, runtimeObservation, runtime);
-  const live = searchQuery ? null : captured.live,
-    snapshot = {
-      session_id: id,
-      ...pick(captured, [
-        'view',
-        'observation',
-        'reader',
-        'leaf_id',
-        'selection',
-        'omissions',
-        'history',
-        'commands',
-        'units',
-      ]),
-      source: retained ? 'retained' : runtime?.attached ? runtime.record.kind : kind,
-    };
-  const runtimeEvents =
-    !searchQuery && (runtime?.runtimeEvents ?? bridge.pool.runtimeEvents.get(id))?.snapshot();
-  return bridge.readCache.navigate(
-    snapshot,
-    args,
-    { ...renderOptions, live, runtimeEvents },
-    searchQuery,
-  );
+  const snapshot = {
+    session_id: id,
+    ...pick(captured, [
+      'view',
+      'observation',
+      'reader',
+      'leaf_id',
+      'selection',
+      'omissions',
+      'history',
+      'images',
+      'units',
+    ]),
+    source: retained ? 'retained' : runtime?.attached ? runtime.record.kind : kind,
+  };
+  if (!searchQuery) {
+    renderOptions.live = captured.live;
+    renderOptions.commands = captured.commands;
+    renderOptions.runtimeEvents = (
+      runtime?.runtimeEvents ?? bridge.pool.runtimeEvents.get(id)
+    )?.snapshot();
+  }
+  return bridge.readCache.navigate(snapshot, args, renderOptions, searchQuery);
 }
 
 export const queries = {
