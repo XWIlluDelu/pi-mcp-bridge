@@ -114,7 +114,7 @@ export function validateGrants(grants = []) {
   for (const rule of grants) validateGrant(rule);
   return grants;
 }
-export async function readOwnerConfig(file, { cached } = {}) {
+export async function readOwnerConfig(file) {
   // owner.json contains no secrets (tokens live in separate 0600 files).
   // Require owner UID and reject group/other write access, while allowing
   // ordinary read modes (e.g. 0644) and symlinks (e.g. dotfiles/Nix).
@@ -128,7 +128,6 @@ export async function readOwnerConfig(file, { cached } = {}) {
     allowGroupOtherRead: true,
     followSymlinks: true,
   });
-  if (cached && cached.raw === raw) return { ...cached, mode, resolved, unchanged: true };
   let config;
   try {
     config = JSON.parse(raw);
@@ -136,7 +135,7 @@ export async function readOwnerConfig(file, { cached } = {}) {
     throw new Error('INVALID_OWNER_CONFIG');
   }
   validateOwnerConfig(config);
-  return { config, raw, revision: hash(raw), mode, resolved, unchanged: false };
+  return { config, revision: hash(raw), mode, resolved };
 }
 export function permissionDetails(config, action, target) {
   const { allowed, explicit, sourceScope } = resolvePermission(config, action, target);
