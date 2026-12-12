@@ -77,7 +77,7 @@ pi-mcp-bridge release <owner.json> <session_id> [--interrupt]
 pi-mcp-bridge reset <owner.json> <session_id> --confirm-local-closed
 ```
 
-Place the optional configuration path before the flags. Command access, deletion and overwriting an existing configuration each require the corresponding flag. These flags take no value.
+Put the configuration path before any flags. Permission flags and `--force` take no value. `--force` replaces a regular configuration file and preserves the HTTP token.
 
 Existing setups and systemd units can still run `node src/server.mjs` and `node src/http-server.mjs` directly.
 
