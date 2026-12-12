@@ -71,6 +71,11 @@ export async function validateLaunchArgs(installation, args = [], mode) {
 // Filesystem existence/privacy and execution-time cwd checks remain separate.
 export function validateOwnerConfig(config) {
   parseAs(ownerShape, config, 'INVALID_OWNER_CONFIG');
+  // Pi extracts --agent-dir before parseArgs. All helpers and writers must
+  // use the same PI_CODING_AGENT_DIR, set by the launch profile.
+  const args = config.piArgs ?? [];
+  const profile = args.indexOf('--agent-dir');
+  if (profile >= 0 && !args.slice(0, profile).includes('--')) throw new Error('UNSAFE_PI_ARGS');
   parseAs(projectFolders, config.folders, 'INVALID_PROJECT_FOLDER');
   validatePermissionValues(config.defaults);
   validateGrants(config.grants);

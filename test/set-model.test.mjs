@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import { fixture, until, choice, releasedEntries } from './fixtures/model-runtime.mjs';
 import { pngImage } from './fixtures/image-input.mjs';
 import { ackTimeout } from './fixtures/ack-timeout.mjs';
-import { AttachedRuntime } from '../src/runtime/attachments.mjs';
+import { nativeRpc } from './fixtures/native-rpc.mjs';
 
 const exists = (file) =>
   fs.stat(file).then(
@@ -254,28 +254,38 @@ test(
   },
 );
 
-test('send with model and thinking_level works on attached owners via set_model then submit', async (t) => {
+test('companion checks prompt effort before switching models and lets standalone updates clamp', async (t) => {
   const f = await fixture(t);
-  const attached = new AttachedRuntime(f.config, f.session, {});
-  const request = t.mock.method(attached, 'request', async (op, body, { beforeDispatch }) => {
-    beforeDispatch();
-    return op === 'set_model' ? body : { status: 'dispatched', admission: 'unobservable' };
+  const client = await nativeRpc(f, {
+    args: [
+      ...f.config.piArgs,
+      '--session',
+      f.session.file,
+      '-e',
+      new URL('../src/attach-extension.mjs', import.meta.url).pathname,
+    ],
   });
-  t.mock.method(f.bridge.pool, 'forRead', async () => attached);
-  const result = await f.bridge.send({
-    session_id: f.id,
-    text: 'Run on companion',
-    model: choice('vision'),
-    thinking_level: 'high',
-  });
+  await client.getState();
+  const send = (model) =>
+    f.bridge.send({ session_id: f.id, text: 'Run on companion', model, thinking_level: 'high' });
+  const unsupported = await send();
+  assert.equal(unsupported.status, 'rejected');
+  assert.equal(unsupported.reason, 'THINKING_LEVEL_UNSUPPORTED');
+  const result = await send(choice('vision'));
   assert.equal(result.status, 'dispatched');
   assert.equal(result.admission, 'unobservable');
   assert.deepEqual(result.model_selection, { model: choice('vision'), thinking_level: 'high' });
+  await until(async () => !(await client.getState()).isStreaming);
+  assert.equal((await send(choice('alpha'))).reason, 'THINKING_LEVEL_UNSUPPORTED');
+  const state = await client.getState();
+  assert.equal(state.model.id, 'vision');
+  assert.equal(state.thinkingLevel, 'high');
   assert.deepEqual(
-    request.mock.calls.map(({ arguments: args }) => args.slice(0, 2)),
-    [
-      ['set_model', { model: choice('vision'), thinking_level: 'high' }],
-      ['send', { text: 'Run on companion', mode: 'steer', images: undefined }],
-    ],
+    await f.bridge.update_session({
+      session_id: f.id,
+      model: choice('alpha'),
+      thinking_level: 'high',
+    }),
+    { model: choice('alpha'), thinking_level: 'off' },
   );
 });

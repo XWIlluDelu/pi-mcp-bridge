@@ -15,6 +15,7 @@ import {
   registryTransaction,
 } from '../src/runtime/attachments.mjs';
 import { companionHooks } from './fixtures/companion.mjs';
+import { SessionManager } from './fixtures/pi.mjs';
 
 const fixture = (t) =>
   nativeOwner(t, {
@@ -48,23 +49,23 @@ test('overlong attachment path prevents bridge startup and official TUI exits on
   assert.equal(f.bridge.pool.instances.size, 0);
 });
 
-test('registry failure during shutdown still closes old socket and retains blocking ownership', async (t) => {
-  const f = await fixture(t),
+test('ownership starts before the first write and survives a registry failure during shutdown', async (t) => {
+  const f = await nativeOwner(t, { seed: false }),
     handlers = await companionHooks(f);
-  const ctx = {
-    mode: 'tui',
-    sessionManager: {
-      getSessionFile: () => f.session.file,
-      getHeader: () => f.session.header,
-      getSessionId: () => f.session.header.id,
-    },
-  };
+  const directory = path.join(f.config.sessionRoots[0], 'project');
+  const sessionManager = SessionManager.create(f.cwd, directory);
+  const session = { file: sessionManager.getSessionFile(), header: sessionManager.getHeader() };
+  const ctx = { mode: 'tui', sessionManager };
   const entered = Promise.withResolvers(),
     release = Promise.withResolvers();
   let held;
   try {
     await handlers.session_start({ reason: 'startup' }, ctx);
-    const record = await readClaim(f.config.attachmentDir, f.session);
+    const record = await readClaim(f.config.attachmentDir, session);
+    assert.equal(record.phase, 'ready');
+    await assert.rejects(fs.stat(directory), { code: 'ENOENT' });
+    sessionManager.appendMessage({ role: 'user', content: 'first', timestamp: Date.now() });
+    await handlers.session_info_changed({}, ctx);
     held = registryTransaction(f.config.attachmentDir, async () => {
       entered.resolve();
       await release.promise;
@@ -77,13 +78,10 @@ test('registry failure during shutdown still closes old socket and retains block
     await assert.rejects(fs.stat(record.socket), { code: 'ENOENT' });
     release.resolve();
     await held;
-    assert.equal(
-      (await readClaim(f.config.attachmentDir, f.session)).generation,
-      record.generation,
-    );
+    assert.equal((await readClaim(f.config.attachmentDir, session)).generation, record.generation);
     assert.equal(await ownerAlive(record.owner), true);
     await assert.rejects(
-      reserveOwner(f.config.attachmentDir, f.session, 'rpc'),
+      reserveOwner(f.config.attachmentDir, session, 'rpc'),
       /LIVE_OWNER_UNREACHABLE/,
     );
   } finally {

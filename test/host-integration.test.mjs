@@ -10,7 +10,7 @@ import fs from 'node:fs/promises';
 
 import path from 'node:path';
 import { offlineModels, sdkSession } from './fixtures/native-sdk.mjs';
-import { fauxAssistantMessage, fauxProvider } from './fixtures/pi.mjs';
+import { fauxAssistantMessage, fauxProvider, getSupportedThinkingLevels } from './fixtures/pi.mjs';
 import { readClaim } from '../src/runtime/attachments.mjs';
 import { createRpcHostBinding, createSdkHostBinding } from '../src/runtime/host-bindings.mjs';
 
@@ -22,7 +22,7 @@ test('official host-owned Pi RPC serves bridge reads and sends without spawning;
   const { client, controller, owner } = await nativeRpcHost(f, {
     args: [...f.config.piArgs, '--no-extensions', '--no-tools', ...fauxArgs],
   });
-  const binding = createRpcHostBinding(client),
+  const binding = createRpcHostBinding(client, { getSupportedThinkingLevels }),
     gate = deferred();
   let submissions = 0;
   f.cleanup.unshift(() => gate.resolve());
@@ -42,6 +42,12 @@ test('official host-owned Pi RPC serves bridge reads and sends without spawning;
   });
   assert.equal(idleOnly.status, 'rejected');
   assert.equal(idleOnly.reason, 'HOST_ADMISSION_UNSUPPORTED');
+  const unsupported = await f.bridge.send({
+    session_id: saved.id,
+    text: 'MUST_NOT_SEND',
+    thinking_level: 'max',
+  });
+  assert.equal(unsupported.reason, 'THINKING_LEVEL_UNSUPPORTED');
   const first = await f.bridge.send({ session_id: saved.id, text: 'PUBLIC_RPC_INPUT' });
   assert.equal(first.status, 'started');
   await until(async () => !(await client.getState()).isStreaming);
@@ -95,6 +101,7 @@ test('two official SDK sessions in one host PID release independently without sh
     });
     await controller.ready(
       createSdkHostBinding(session, {
+        getSupportedThinkingLevels,
         release: async () => {
           await session.abort();
           session.dispose();
@@ -118,6 +125,7 @@ test('two official SDK sessions in one host PID release independently without sh
   const sentA = await f.bridge.send({
     session_id: savedA.id,
     text: 'PUBLIC_A_INPUT',
+    thinking_level: 'off',
     mode: 'idle_only',
   });
   assert.equal(sentA.status, 'dispatched');

@@ -394,13 +394,6 @@ export class AttachedRuntime {
       op === 'release' && current.kind === 'host' && current.phase === 'transitioning';
     if ((current.phase !== 'ready' && !closingHost) || !(await ownerAlive(current.owner)))
       throw new OwnerFailure('LIVE_OWNER_UNREACHABLE');
-    if (
-      op === 'send' &&
-      body.mode === 'idle_only' &&
-      current.kind === 'host' &&
-      current.idleOnlySupported !== true
-    )
-      throw new OwnerFailure('HOST_ADMISSION_UNSUPPORTED');
     const serialized = ownerEnvelope(current, {
       op,
       body,
@@ -571,12 +564,16 @@ export class AttachedRuntime {
       throw error;
     }
   }
-  selectModel(model, { thinkingLevel, beforeDispatch } = {}) {
+  selectModel(model, { thinkingLevel, forPrompt, beforeDispatch } = {}) {
+    const requireExact = forPrompt && thinkingLevel !== undefined;
+    if (requireExact && this.record.strictThinkingSupported !== true)
+      throw new OwnerFailure('THINKING_SUPPORT_UNKNOWN');
     return this.#mutationResult(
       'set_model',
       {
         ...(model ? { model } : {}),
         ...(thinkingLevel !== undefined ? { thinking_level: thinkingLevel } : {}),
+        ...(requireExact ? { requireExact } : {}),
       },
       beforeDispatch,
       modelSettings,
@@ -584,19 +581,30 @@ export class AttachedRuntime {
   }
   async submitPrompt(input, { authorize, selection }) {
     const { images, text, mode, model, thinking_level } = input;
+    if (images && this.record.imagesSupported !== true)
+      throw new OwnerFailure('IMAGE_INPUT_UNSUPPORTED');
+    if (
+      mode === 'idle_only' &&
+      this.record.kind === 'host' &&
+      this.record.idleOnlySupported !== true
+    )
+      throw new OwnerFailure('HOST_ADMISSION_UNSUPPORTED');
     if (hasPromptSettings(input)) {
       // Owners accept settings and input as distinct operations. Keep the
       // observed selection in the receipt even if dispatch is later refused.
       selection.model_selection = await this.selectModel(model, {
         thinkingLevel: thinking_level,
+        forPrompt: true,
         beforeDispatch: authorize,
       });
       await authorize?.();
     }
-    if (images && this.record.imagesSupported !== true)
-      throw new OwnerFailure('IMAGE_INPUT_UNSUPPORTED');
     return attachedPromptResult(
-      await this.request('send', { text, images, mode }, { beforeDispatch: authorize }),
+      await this.request(
+        'send',
+        { text, images, mode, expected: selection.model_selection },
+        { beforeDispatch: authorize },
+      ),
     );
   }
   setSessionName(name, beforeDispatch) {

@@ -199,7 +199,7 @@ Use `list_sessions({session_id})` for current activity and `read({session_id})` 
 }
 ```
 
-For create, replace `session_id` with the configured absolute `project`. Image-only input is supported; Bridge adds `[Image attachment]` as neutral queue text.
+For create, replace `session_id` with the configured absolute `project`. Omit `text` to send images alone.
 
 - MIME types: PNG, JPEG, GIF and WebP. `data` must be canonical base64 without whitespace or a `data:` prefix; URLs, paths and attachment IDs are not fetched.
 - Each send/create accepts up to 32 images and at most 5 MiB of decoded image data, within the shared 8 MiB serialized request limit. The count bound limits validation work independently of byte size. Native provider limits also apply.
@@ -226,7 +226,7 @@ The result includes captured output, exit status, cancellation/truncation flags 
 `max_chars` is 256–32768, default 12000. It budgets UTF-16 code units of
 `{"output":"…"}` after JSON encoding, including escapes. Two flags describe coverage:
 
-- `native_truncated`: Pi truncated the original shell output. Its native result may be a tail and may include `fullOutputPath` for the full output.
+- `native_truncated` indicates that Pi truncated the original shell output. Pi can supply `fullOutputPath` for the complete output or `fullOutputError` if saving it failed.
 - `response_complete`: Bridge returned all of that native result's output. False means `max_chars` or a batch response budget shortened its prefix. This is output coverage, not command completion or final acknowledgement.
 
 Use read with command selection to inspect native history. Inline output has no continuation.
@@ -314,7 +314,7 @@ the previous result.
 
 Wraps 1–10 operations of any other tool as `{op,args}`. The schema declares both fields and enumerates all supported operation names except `batch`; `args` uses the same parameter validation as the individual tool. Malformed items return `INVALID_OPERATION` without rejecting valid siblings. Each item keeps its own permission checks, using the outer request's permission snapshot. Within a batch, same-session operations run in order through their ordinary return boundary, not model completion. Different sessions run concurrently; forks use the parent lane and independent creates can run concurrently in the same project. Results retain input order and item failures do not block later items. Invalid outer shape/count or size rejects before scheduling.
 
-Items share a 196608-byte structured budget and the [MCP envelope budget](transports.md#bounds-and-errors). Mutation statuses, child IDs, restore tokens and verified settings are retained. Command/stop may return less than `max_chars`, with accurate completeness flags; auxiliary `command.fullOutputPath` and `delete.project` may be omitted.
+Items share a 196608-byte structured budget and the [MCP envelope budget](transports.md#bounds-and-errors). Mutation statuses, child IDs, restore tokens and verified settings are retained. Command/stop may return less than `max_chars`, with accurate completeness flags. The full-output path or error and `delete.project` may be omitted.
 
 Captured query pages may shrink while retaining their original snapshot and continuation. A query that cannot fit returns `BATCH_QUERY_BUDGET_TOO_SMALL` for that item. Batch does not reread after later mutations or rerun operations to fit the response. Repeating a batch repeats its mutations.
 

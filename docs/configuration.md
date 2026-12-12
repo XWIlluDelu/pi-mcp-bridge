@@ -86,7 +86,8 @@ Unknown keys reject.
   effective agent directory. The destination must lie inside an existing
   configured root; otherwise creation rejects with `NATIVE_SESSION_OUTSIDE_ROOTS`
   before publication or prompting. Unsafe destination paths return
-  `UNSAFE_NATIVE_SESSION_STORAGE`.
+  `UNSAFE_NATIVE_SESSION_STORAGE`. Bridge creates missing subdirectories inside
+  the root when it publishes a session.
   Root order does not choose the destination, and existing sessions are not moved.
 - Project grants follow the normalized absolute cwd recorded in the native
   header, independently of the storage location or current workspace existence.
@@ -127,8 +128,8 @@ modules.
 
 `piRuntime` accepts:
 
-- `agentDir`: absolute alternative native agent directory, supplied as
-  `PI_CODING_AGENT_DIR`.
+- `agentDir`: absolute native agent directory, supplied as `PI_CODING_AGENT_DIR`.
+  Set it here for both helpers and writers. Bridge rejects `--agent-dir` in `piArgs`.
 - `inheritEnv`: environment-variable allowlist. Omission inherits normally; an
   empty list removes inherited variables except PATH, which is preserved or
   defaults to `/usr/bin:/bin`.

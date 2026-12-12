@@ -9,6 +9,7 @@ const nativeResult = z.object({
   cancelled: z.boolean(),
   truncated: z.boolean(),
   fullOutputPath: z.string().nullable().default(null),
+  fullOutputError: z.string().optional(),
 });
 const inlineResult = nativeResult.extend({ output_complete: z.boolean() });
 export const nativeBashResult = (value) => parseAs(nativeResult, value, 'INVALID_BASH_RESULT');
@@ -33,7 +34,7 @@ export function bashOutput(receipt, record, args, resultBudget) {
         native_truncated: record.truncated,
         response_complete: record.output_complete && output.length === record.output.length,
       },
-      { fullOutputPath: record.fullOutputPath },
+      { fullOutputPath: record.fullOutputPath, fullOutputError: record.fullOutputError },
       resultBudget,
     );
   return renderTextField(

@@ -82,10 +82,17 @@ See [model controls](model-control.md) for public behavior.
 
 ### Host model setter
 
-A custom `setModel({model?, thinking_level?, sessionFile, sessionId, beforeDispatch})`
+For prompts with an explicit thinking level, pass `{ getSupportedThinkingLevels }`
+from the host's `@earendil-works/pi-ai/models` to `createSdkHostBinding` or
+`createRpcHostBinding`. Without this capability, Bridge returns
+`THINKING_SUPPORT_UNKNOWN` before changing the model.
+
+A custom `setModel({model?, thinking_level?, requireExact?, sessionFile, sessionId, beforeDispatch})`
 callback checks admission at dispatch, uses Pi's native setters, then verifies
 identity and returns the actual `{model:{provider,id}, thinking_level}`.
 For model-only changes, carry the prior effort through Pi's native fallback.
+Declare `supportsStrictThinking: true` only if the callback honors `requireExact`
+by checking the target's supported levels before either setter runs.
 
 ### Host compact callback
 

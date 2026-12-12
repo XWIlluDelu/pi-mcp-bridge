@@ -95,7 +95,8 @@ test('connection loss after received native bash output retains it without repea
       output: 'result before lost ACK',
       exitCode: 0,
       cancelled: false,
-      truncated: false,
+      truncated: true,
+      fullOutputError: 'ENOSPC',
     });
     await finish.promise;
     return { output: 'result before lost ACK', exitCode: 0, cancelled: false, truncated: false };
@@ -114,6 +115,8 @@ test('connection loss after received native bash output retains it without repea
     const result = (await request).structuredContent.results[0].result;
     assert.equal(result.status, 'unknown');
     assert.equal(result.output, 'result before lost ACK');
+    assert.equal(result.native_truncated, true);
+    assert.equal(result.fullOutputError, 'ENOSPC');
     assert.equal(
       result.response_complete,
       true,
