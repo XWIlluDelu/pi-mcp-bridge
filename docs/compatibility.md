@@ -1,27 +1,17 @@
 # Optional plugin compatibility modules
 
-Configured modules run with the owner's Unix access. Enable
-[Intercom](../integrations/intercom/README.md) to map `intercom_message` inputs or
-[Magic Context](../integrations/magic-context/README.md) for stored summaries
-and project memory. Native reading works without modules.
+Native reading works without modules. Configured modules run with the owner's Unix access.
 
 ## Owner configuration
 
-```json
-{
-  "compatibilityModules": [
-    {
-      "module": "/path/to/pi-mcp-bridge/integrations/intercom/index.mjs",
-      "enabled": true
-    }
-  ]
-}
-```
+For a first install, open `integrations/` in the [source repository](https://github.com/XWIlluDelu/pi-mcp-bridge)
+at your Bridge release tag or development commit. Copy the adapter's `index.mjs`
+outside the Bridge installation and set `module` to its absolute path in `owner.json`.
+To update an adapter, replace it with a compatible file and restart Bridge.
 
-The list defaults to empty. Entries accept an absolute ESM `module` path (file or directory containing `index.mjs`), `enabled` (default true) and module-specific `options` object. External modules need zero imports from Bridge internals. Disabled modules are not imported. Changes require service restart and appear in [`health.restart_required`](configuration.md#request-permission-snapshots). Duplicate paths and active module IDs reject.
+`compatibilityModules` defaults to an empty list. Each entry takes an absolute `module` path (an ESM file or a directory containing `index.mjs`), an optional `enabled` flag (default true) and module-specific `options`. Bridge skips disabled modules and rejects duplicate paths or active module IDs. Changes require a service restart and appear in [`health.restart_required`](configuration.md#request-permission-snapshots).
 
-After restarting, read a session that uses the extension. An applicable
-session reader reports `view:"adapted"` and `reader.id`.
+After restarting, an applicable session reader reports `view:"adapted"` and `reader.id`.
 
 ## Module lifecycle
 
@@ -34,12 +24,13 @@ continuing after individual failures.
 
 ## Input mapping
 
-`services.readInputs.register(id,inputCustomTypes)` returns cleanup for exact
-native custom-message types. Bridge validates and sends detached descriptors
-through owner IPC; only Bridge imports module code. Invalid descriptors,
-duplicate IDs or overlapping types report `INVALID_READ_ADAPTER`.
-[Reading](reading.md#optional-input-mappings) defines input boundaries and
-source metadata.
+Mapped custom messages start [new turns](reading.md#optional-input-mappings)
+in Session Context. A subsequent user message starts its own turn.
+
+`services.readInputs.register(id, inputCustomTypes)` returns a cleanup function
+for `onStop`. Only Bridge imports the module. Live owners receive the input
+descriptors over IPC. Invalid descriptors, duplicate IDs and overlapping
+message types fail with `INVALID_READ_ADAPTER`.
 
 ## Session-specific read routing
 

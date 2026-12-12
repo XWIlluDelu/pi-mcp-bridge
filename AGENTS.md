@@ -19,6 +19,9 @@ sync. Keep the base version until the user starts a new release series; a bug fi
 does not imply a patch-version bump. Remove the suffix when publishing main;
 do not duplicate the product version in another release counter.
 
+Keep optional adapters in `integrations/` outside the Bridge package and
+deployments. Adapter-only changes do not bump or redeploy Bridge.
+
 Ownership evidence is separate from control-interface compatibility. Scope
 checks to the target path or exact process, preserve live writers and explicit
 local pauses, and allow native replacement or confirmed process exit to end

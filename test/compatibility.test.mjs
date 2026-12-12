@@ -3,7 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
 import { startCompatibilityModules } from '../src/compat/compatibility.mjs';
 import { CompatibilityServices } from '../src/compat/compatibility-services.mjs';
@@ -11,7 +10,6 @@ import { Bridge } from '../src/core/bridge.mjs';
 import { publicError } from '../src/core/errors.mjs';
 import { denyAllPermissions } from './fixtures/permissions.mjs';
 
-const intercom = fileURLToPath(new URL('../integrations/intercom/index.mjs', import.meta.url));
 async function fixture(t) {
   const dir = await shortTempDir('bridge-compatibility-');
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
@@ -140,22 +138,22 @@ test('module import and registration failures are explicit, and partial activati
 test('Bridge activation failure releases its namespace; modules stop only after runtime drain', async (t) => {
   const f = await fixture(t);
   const module = await f.module(
-    'startup-failure',
+    'input',
     {
-      start({ id, services, onStop }) {
+      start({ id, services, onStop }, options) {
         onStop(services.readInputs.register(id, ['fixture']));
-        throw new Error('PRIVATE_STARTUP_FAILURE');
+        if (options.fail) throw new Error('PRIVATE_STARTUP_FAILURE');
       },
     }.start,
   );
-  const failed = new Bridge({ ...f.config, compatibilityModules: [{ module }] });
+  const failed = new Bridge({
+    ...f.config,
+    compatibilityModules: [{ module, options: { fail: true } }],
+  });
   await assert.rejects(failed.init(), /COMPATIBILITY_MODULE_START_FAILED/);
   assert.deepEqual(failed.compatibilityServices.readInputs.snapshot(), []);
   await failed.close();
-  const bridge = await new Bridge({
-    ...f.config,
-    compatibilityModules: [{ module: intercom }],
-  }).init();
+  const bridge = await new Bridge({ ...f.config, compatibilityModules: [{ module }] }).init();
   const draining = Promise.withResolvers(),
     drained = Promise.withResolvers();
   t.mock.method(bridge.pool, 'close', async () => {

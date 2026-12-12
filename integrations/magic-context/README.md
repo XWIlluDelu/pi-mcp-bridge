@@ -1,15 +1,14 @@
 # Magic Context reader
 
-This standalone, zero-dependency optional reader uses only Node.js built-ins
-(including `node:sqlite`, with zero imports from Bridge internals) to read Magic
-Context's stored summaries and memories. Configure its module (file or directory
-path) and database explicitly:
+Copy `index.mjs` to a stable directory outside the Bridge installation.
+Set its absolute path and the database path in `owner.json`, then restart
+Bridge. To update, replace the module file and restart Bridge.
 
 ```json
 {
   "compatibilityModules": [
     {
-      "module": "/absolute/path/to/pi-mcp-bridge/integrations/magic-context/index.mjs",
+      "module": "/absolute/path/to/adapters/magic-context/index.mjs",
       "options": {
         "database": "/absolute/path/to/magic-context/context.db"
       }
@@ -62,14 +61,14 @@ the branch lookup.
 
 - Summary text uses P1 or the flat stored content. Shorter tiers supply the
   preview in P2, P3, P4 order, and also supply the text when all fuller content
-  is empty. A real ending entry can link to its historical native leaf. MC folds
+  is empty. Only an ending entry verified on or off the current branch gets a history link. MC folds
   tool results into subsequent user messages, so its `mc_*` coordinates describe
   the store's boundaries. Unresolved or synthetic coordinates have no leaf link.
 - Memories include only active/permanent, unexpired, non-superseded rows belonging
-  to the verified **own project**. The reader selects by importance and update time, then preserves the selected
-  store order through forward pagination. Workspace
-  shares, notes, primers, docs, profiles and vectors are outside this reader's
-  coverage. `source.scope` records `own_project`.
+  to the verified **own project**. SQLite selects the top N by importance and update time.
+  The reader returns those rows in ascending order, with the highest priority
+  last. With `memory:0` it counts eligible rows without fetching their text.
+  Workspace shares, notes, primers, docs, profiles and vectors are excluded. `source.scope` records `own_project`.
 - Memory provenance identifies its origin session/type and verification state.
   It does not invent an exact source message from a session-level relationship.
 - Returned data is the current **stored** extension snapshot, marked in `source`.
@@ -83,8 +82,8 @@ Each operation uses a read-only SQLite transaction. It closes the connection
 before acquiring native history, and reads committed updates on the next call.
 
 The reader expects text summaries/memories, numeric ordering, integer millisecond
-timestamps and native boundary identifiers; it validates eligible own-project
-memory expiry before filtering. Unknown rebase states remain readable without
+timestamps and native boundary identifiers; it validates memory expiry when counting
+eligible project rows and checks the content of selected memories. Unknown rebase states remain readable without
 claiming a native history leaf. A missing/unreadable database
 (`MAGIC_CONTEXT_DATABASE_UNAVAILABLE`), missing columns or incompatible rows
 (`MAGIC_CONTEXT_SCHEMA_MISMATCH`) and identity changes during acquisition
@@ -95,11 +94,10 @@ substitutes another source on failure.
 ## Validation
 
 ```sh
-node --test integrations/magic-context/index.test.mjs
+node --test index.test.mjs
 ```
 
-The tests use isolated SQLite fixtures and native Pi projection; they do not read
-the user's actual memory database.
+Run from this directory with Node.js 22.19+ and Git. The tests use temporary SQLite databases and require neither Pi nor Bridge.
 
 Source basis: [Magic Context 0.49.20](https://github.com/cortexkit/magic-context/tree/08d2615c2aff05fd62823c195ab0ffd479d7a8e5),
 especially `packages/plugin/src/features/magic-context/compartment-storage.ts`,
