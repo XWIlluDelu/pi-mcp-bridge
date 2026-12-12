@@ -166,7 +166,7 @@ Requires `send` and text or images. Text is 1–100000 UTF-16 code units. Modes:
   `HOST_ADMISSION_UNSUPPORTED`.
 - `follow_up`: use the native follow-up queue while busy.
 
-A tracked submission returns `submission_id` and an admission status. Optional `wait_ms` (0–30000) waits up to `wait_ms` for run settlement and adds `settled:true` (plus `aborted`, `leaf_id`, and bounded `result` excerpt when available) or `settled:false` without cancelling Pi — ideal for clients without webhook event support. Native ACKs
+A tracked submission returns `submission_id` and admission status. `wait_ms` (1–30000) adds `settled` and, when known, `aborted`. Only callers with `read` receive the optional `leaf_id` and `result` excerpt. Waiting allows concurrent steering. Zero skips the wait and timeout leaves Pi running. Native ACKs
 establish `started`, `queued` or `handled`. Companion and SDK dispatch can return
 `dispatched, admission:"unobservable"`; native hooks may still transform, handle
 or reject input. On `unknown`, check the [receipt](#submission-receipt) for late

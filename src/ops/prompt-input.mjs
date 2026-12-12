@@ -63,13 +63,10 @@ export const promptSchema = z.object({
   images: imagesSchema.optional(),
   ...modelPreferenceFields,
 });
-export function promptInput({ text, images, model, thinking_level }) {
-  if (text === undefined && images === undefined) return undefined;
-  return { text, images, model, thinking_level };
-}
+export const hasPrompt = ({ text, images }) => text !== undefined || images !== undefined;
 export function attachedPromptInput(args, state) {
-  const input = promptInput(parseAs(promptSchema, args, 'INVALID_PROMPT_INPUT'));
-  if (!input) throw new Error('INVALID_ATTACHED_SEND');
+  const input = parseAs(promptSchema, args, 'INVALID_PROMPT_INPUT');
+  if (!hasPrompt(input)) throw new Error('INVALID_ATTACHED_SEND');
   if (hasModelSettings(input)) throw new Error('MODEL_SELECTION_UNSUPPORTED');
   if (!SEND_MODES.includes(args.mode)) throw new Error('INVALID_ATTACHED_SEND');
   if (args.expected) assertModelSelection(args.expected, state);

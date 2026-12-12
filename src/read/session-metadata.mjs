@@ -76,8 +76,8 @@ export async function runtimeMetadata(bridge, session, waitMs) {
     const baselineSequence = runtime.settlementSequence;
     const { state, status, pending } = await runtime.idleSnapshot();
     if (waitMs > 0 && status === 'busy') {
-      await bridge.waitForSettlement(session.id, waitMs, { runtime, baselineSequence });
-      return runtimeMetadata(bridge, session);
+      await bridge.waitForSettlement(session.id, waitMs, { runtime, baselineSequence, poll: true });
+      return { waited: true };
     }
     const selection = modelState(state);
     const context_usage = sanitizeContextUsage(state.contextUsage);

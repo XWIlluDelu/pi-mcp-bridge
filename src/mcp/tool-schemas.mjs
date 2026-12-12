@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { utf16String } from './schema.mjs';
 import { readSchema as publicReadSchema } from '../read/read-schema.mjs';
-import { SEND_MODES, promptSchema } from '../ops/prompt-input.mjs';
+import { SEND_MODES, hasPrompt, promptSchema } from '../ops/prompt-input.mjs';
 import { hasModelSettings, modelsSchema } from '../ops/models.mjs';
 import { compactInputSchema } from '../ops/compact.mjs';
 import { sessionNameSchema, sessionSettingsSchema } from '../ops/set-model.mjs';
@@ -31,7 +31,6 @@ export const ownerControlSchemas = {
   bash: bashSchema.omit({ session_id: true }),
   stop: stopSchema.omit({ session_id: true }),
 };
-const hasPrompt = (args) => args.text !== undefined || args.images !== undefined;
 // The MCP tool boundary and batch planning validate against these schemas once;
 // Bridge operation methods receive parsed arguments.
 const directory = utf16String(4096).min(1);
