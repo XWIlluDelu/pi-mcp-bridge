@@ -3,8 +3,8 @@
 import { requireInterruptCompaction } from '../ops/compact.mjs';
 import { nativeReadFeatures } from '../read/read-features.mjs';
 import { nativeBashResult } from '../ops/bash-execution.mjs';
-import { hasPromptSettings, promptOptions as options } from '../ops/prompt-input.mjs';
-import { modelState } from '../ops/models.mjs';
+import { promptOptions as options } from '../ops/prompt-input.mjs';
+import { hasModelSettings, modelState } from '../ops/models.mjs';
 import { createModelSetter } from '../ops/set-model.mjs';
 import { requestStop } from '../ops/stop-execution.mjs';
 import { reloadAdmission } from './reload-admission.mjs';
@@ -102,9 +102,9 @@ export function createSdkHostBinding(
   };
   const isIdle = () =>
     nativeActivity.isIdle() && !pendingBashes && admission.idle(session.sessionManager);
-  const state = async () => ({
+  const state = async ({ includeContextUsage } = {}) => ({
     ...hostState(session),
-    contextUsage: session.getContextUsage?.() ?? null,
+    contextUsage: includeContextUsage ? session.getContextUsage() : undefined,
     isIdle: isIdle(),
     isBashRunning: session.isBashRunning,
   });
@@ -160,7 +160,7 @@ export function createSdkHostBinding(
       setThinkingLevel: (level) => session.setThinkingLevel(level),
     }),
     submit: async ({ text, images, model, thinking_level, mode = 'steer', beforeDispatch }) => {
-      if (hasPromptSettings({ model, thinking_level }))
+      if (hasModelSettings({ model, thinking_level }))
         throw new Error('MODEL_SELECTION_UNSUPPORTED');
       beforeDispatch?.();
       if (mode === 'idle_only' && (!isIdle() || session.pendingMessageCount > 0))
@@ -280,7 +280,7 @@ export function createRpcHostBinding(
       setThinkingLevel: (level) => tracked.track(client.setThinkingLevel(level)),
     }),
     submit: async ({ text, images, model, thinking_level, mode = 'steer', beforeDispatch }) => {
-      if (hasPromptSettings({ model, thinking_level }))
+      if (hasModelSettings({ model, thinking_level }))
         throw new Error('MODEL_SELECTION_UNSUPPORTED');
       // getState excludes native preparation and cannot reserve idle admission
       // across getState -> prompt. Only a host-side gate can offer idle_only.
@@ -298,8 +298,10 @@ export function createRpcHostBinding(
         return unconfirmedPrompt();
       }
     },
-    bash: ({ command, onResult, beforeDispatch, ...expected }) =>
+    bash: ({ command, excludeFromContext, onResult, beforeDispatch, ...expected }) =>
       bound(state, expected, async (_before, verify) => {
+        // RpcClient.bash accepts only the command, unlike the native wire request.
+        if (excludeFromContext) throw new Error('BASH_UNSUPPORTED');
         beforeDispatch?.();
         const result = await tracked.track(client.bash(command));
         await verify();

@@ -1,3 +1,4 @@
+import { callBridgeTool } from '../src/mcp/protocol.mjs';
 import { shortTempDir } from './fixtures/temp-dir.mjs';
 import { message, text } from './fixtures/native-history.mjs';
 import { nativeOwner } from './fixtures/native-owner.mjs';
@@ -124,4 +125,28 @@ test('creation never follows a directory alias to create a missing subdirectory'
   const result = await f.bridge.create_session({ project: f.cwd });
   assert.equal(result.reason, 'UNSAFE_NATIVE_SESSION_STORAGE');
   await assert.rejects(fs.stat(path.join(f.cwd, 'new')), { code: 'ENOENT' });
+});
+
+test('offline rename preserves a final record without LF and never starts Pi', async (t) => {
+  const {
+    bridge,
+    session,
+    id: session_id,
+  } = await nativeOwner(t, {
+    factory: () => assert.fail('must not start Pi'),
+  });
+  const last = message('leaf', null, 'user', 'last input');
+  await fs.appendFile(session.file, JSON.stringify(last));
+  const renamed = await callBridgeTool(bridge, 'update_session', {
+    session_id,
+    name: ' Refactor\r\nauth flow ',
+  });
+  assert.deepEqual(renamed.structuredContent, { name: 'Refactor auth flow' });
+  const {
+    entries: [input, info],
+  } = await loadSession(session.file);
+  assert.deepEqual(input, last);
+  assert.equal(info.parentId, last.id);
+  const listed = await bridge.list_sessions({ session_id });
+  assert.equal(listed.sessions[0].name, 'Refactor auth flow');
 });

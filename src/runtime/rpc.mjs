@@ -6,8 +6,8 @@ import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readLfLines } from '../core/lf-lines.mjs';
 import { nativeBusy, pendingMessages, ownerProtocol } from './attachment-protocol.mjs';
-import { assertModelSelection, sameModel } from '../ops/models.mjs';
-import { hasPromptSettings, promptOptions, promptResult } from '../ops/prompt-input.mjs';
+import { assertModelSelection, hasModelSettings, sameModel } from '../ops/models.mjs';
+import { promptOptions, promptResult } from '../ops/prompt-input.mjs';
 import { applyModelSettings } from '../ops/set-model.mjs';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -553,7 +553,7 @@ export class PiRpc {
     }
   }
   async submitPrompt(input, { submissionId, onLate, authorize, selection, onAdmitted }) {
-    const settings = hasPromptSettings(input);
+    const settings = hasModelSettings(input);
     const checkIdle = async (code) => {
       const { status } = await this.idleSnapshot();
       if (status === 'busy') return false;

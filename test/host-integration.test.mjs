@@ -35,6 +35,14 @@ test('official host-owned Pi RPC serves bridge reads and sends without spawning;
       return result;
     },
   });
+  f.config.grants[0].command = true;
+  const excluded = await f.bridge.command({
+    session_id: saved.id,
+    command: 'echo MUST_NOT_SEND',
+    exclude_from_context: true,
+  });
+  assert.equal(excluded.status, 'rejected');
+  assert.equal(excluded.reason, 'BASH_UNSUPPORTED');
   const idleOnly = await f.bridge.send({
     session_id: saved.id,
     text: 'MUST_NOT_SEND',
@@ -122,6 +130,8 @@ test('two official SDK sessions in one host PID release independently without sh
   assert.equal(claimA.owner.pid, process.pid);
   assert.equal(claimB.owner.pid, process.pid);
   assert.notEqual(claimA.generation, claimB.generation);
+  const { sessions } = await f.bridge.list_sessions({ session_id: savedA.id });
+  assert.equal(sessions[0].status.context_usage.context_window, faux.getModel().contextWindow);
   const sentA = await f.bridge.send({
     session_id: savedA.id,
     text: 'PUBLIC_A_INPUT',

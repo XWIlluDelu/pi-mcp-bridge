@@ -142,15 +142,16 @@ export async function readPrivateFile(
   };
 }
 
-export async function withReadInode(file, read, aliasError) {
+export async function withInode(file, use, { aliasError, append } = {}) {
+  const access = append ? constants.O_WRONLY | constants.O_APPEND : constants.O_RDONLY;
   const fd = await fs
-    .open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    .open(file, access | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     .catch((error) => {
       if (aliasError && error.code === 'ELOOP') throw new Error(aliasError);
       throw error;
     });
   try {
-    return await read(fd, await fd.stat());
+    return await use(fd, await fd.stat());
   } finally {
     await fd.close();
   }
@@ -167,7 +168,7 @@ export async function readPrivateInode(
     allowGroupOtherRead = false,
   } = {},
 ) {
-  return withReadInode(file, async (fd, stat) => {
+  return withInode(file, async (fd, stat) => {
     if (!stat.isFile()) throw new Error(pathError);
     const forbidden = allowGroupOtherRead ? 0o022 : 0o077;
     if (stat.uid !== process.getuid() || stat.mode & forbidden) throw new Error(privacyError);

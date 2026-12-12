@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { parseAs, utf16String } from '../mcp/schema.mjs';
-import { modelPreferenceFields, modelIdentity, thinkingLevelSchema, sameModel } from './models.mjs';
+import {
+  hasModelSettings,
+  modelPreferenceFields,
+  modelIdentity,
+  thinkingLevelSchema,
+  sameModel,
+} from './models.mjs';
 
 export const modelSettingsSchema = z
   .strictObject({ ...modelPreferenceFields, requireExact: z.boolean().optional() })
@@ -9,16 +15,19 @@ export const modelSettingsSchema = z
       thinking_level !== undefined || (!requireExact && model !== undefined),
   );
 
+export const sessionNameSchema = utf16String(200)
+  .overwrite((name) => name.replace(/[\r\n]+/g, ' ').trim())
+  .min(1)
+  .optional();
+
 export const sessionSettingsSchema = z
   .strictObject({
     ...modelPreferenceFields,
-    name: utf16String(200).min(1).optional(),
+    name: sessionNameSchema,
   })
-  .refine(
-    (args) =>
-      args.model !== undefined || args.thinking_level !== undefined || args.name !== undefined,
-    { message: 'Model, thinking_level, or name required' },
-  );
+  .refine((args) => hasModelSettings(args) || args.name !== undefined, {
+    message: 'Model, thinking_level, or name required',
+  });
 
 const selection = z.object({ model: modelIdentity, thinking_level: thinkingLevelSchema });
 export const modelSettings = (value) => parseAs(selection, value, 'INVALID_MODEL_SELECTION');

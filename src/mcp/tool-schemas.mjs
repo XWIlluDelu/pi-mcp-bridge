@@ -2,8 +2,9 @@ import { z } from 'zod';
 import { utf16String } from './schema.mjs';
 import { readSchema as publicReadSchema } from '../read/read-schema.mjs';
 import { SEND_MODES, promptSchema } from '../ops/prompt-input.mjs';
-import { modelsSchema } from '../ops/models.mjs';
-import { sessionSettingsSchema } from '../ops/set-model.mjs';
+import { hasModelSettings, modelsSchema } from '../ops/models.mjs';
+import { compactInputSchema } from '../ops/compact.mjs';
+import { sessionNameSchema, sessionSettingsSchema } from '../ops/set-model.mjs';
 const id = utf16String(128).min(1);
 const waitMs = z.number().int().min(0).max(30000).optional();
 const sessionTarget = z.strictObject({ session_id: id });
@@ -17,8 +18,7 @@ const bashSchema = stopSchema.extend({
 const maintainSchema = sessionTarget
   .extend({
     action: z.enum(['compact', 'reload']),
-    instructions: utf16String(100000).optional(),
-    interrupt: z.boolean().optional(),
+    ...compactInputSchema.shape,
   })
   .refine(
     (args) =>
@@ -59,19 +59,14 @@ export const publicOperationSchemas = {
   create_session: promptSchema
     .extend({
       project: directory,
-      name: utf16String(200).min(1).optional(),
+      name: sessionNameSchema,
       fork_from: id.optional(),
       wait_ms: waitMs,
     })
     .strict()
-    .refine(
-      (args) =>
-        hasPrompt(args) ||
-        (args.model === undefined &&
-          args.thinking_level === undefined &&
-          args.wait_ms === undefined),
-      { message: 'Model, thinking_level and wait_ms require text or images' },
-    ),
+    .refine((args) => hasPrompt(args) || (!hasModelSettings(args) && args.wait_ms === undefined), {
+      message: 'Model, thinking_level and wait_ms require text or images',
+    }),
   update_session: sessionSettingsSchema.safeExtend({ session_id: id }),
   maintain_session: maintainSchema,
   delete_session: sessionTarget,

@@ -34,7 +34,7 @@ test('title cache reuses only unchanged files; append, incomplete record, trunca
 test('live status, model and capability reports are sanitized independently of idle certainty', async () => {
   const model = { provider: 'p', id: 'm', apiKey: 'SECRET' };
   const status = async (runtime) =>
-    (await runtimeMetadata({ forRead: async () => runtime }, { model })).status;
+    (await runtimeMetadata({ pool: { forRead: async () => runtime } }, { model })).status;
   const companion = (state) =>
     Object.assign(new AttachedRuntime({}, {}, { kind: 'extension' }), { state });
   for (const [observed, expected] of [

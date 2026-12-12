@@ -11,14 +11,16 @@ export class RuntimePool {
     this.compatibility = compatibility;
     this.config = config;
     this.attachmentDir = registryDirectory(config);
+    // A different namespace cannot prove this target has no writer.
+    this.assertWriterRegistry = async () => {
+      const desired = configFile ? (await readOwnerConfig(configFile)).config : config;
+      if (registryDirectory(desired) !== this.attachmentDir)
+        throw new OwnerFailure('CONFIG_RESTART_REQUIRED');
+    };
     this.factory =
       factory ??
       (async (session) => {
-        // A different namespace cannot prove this target has no writer. This
-        // affects only acquisition, not reads or reuse of an existing owner.
-        const desired = configFile ? (await readOwnerConfig(configFile)).config : config;
-        if (registryDirectory(desired) !== this.attachmentDir)
-          throw new OwnerFailure('CONFIG_RESTART_REQUIRED');
+        await this.assertWriterRegistry();
         const start = this.starting.get(session.id);
         start.controller.signal.throwIfAborted();
         start.runtime = new PiRpc(config, session, { completionControl, compatibility });

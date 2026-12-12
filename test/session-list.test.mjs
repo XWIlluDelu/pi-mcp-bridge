@@ -122,6 +122,22 @@ test('live names share the status snapshot without scanning growing saved histor
   assert.equal(seen.length, 1);
 });
 
+test('listing a busy session waits for its next settlement and samples the new status', async (t) => {
+  const { bridge, id, runtime } = await fixture(t);
+  bridge.pool.forRead = async () => runtime;
+  runtime.settlementSequence = 1;
+  runtime.state = () => {
+    setImmediate(() => {
+      runtime.state = () => ({ isIdle: true });
+      runtime.settlementSequence++;
+      bridge.notifySettled(id, { aborted: false });
+    });
+    return { isStreaming: true };
+  };
+  const { sessions } = await bridge.list_sessions({ session_id: id, wait_ms: 1000 });
+  assert.equal(sessions[0].status.state, 'idle');
+});
+
 test('an admitted list finishes its observation after admission closes, while new queries are refused', async (t) => {
   const f = await fixture(t),
     entered = Promise.withResolvers(),
