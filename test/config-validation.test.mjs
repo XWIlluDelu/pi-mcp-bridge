@@ -37,6 +37,11 @@ test('current policy validates without mutation and snapshot rejects invalid cha
     snapshot = structuredClone(f.config);
   assert.strictEqual(validateOwnerConfig(f.config), f.config);
   assert.deepEqual(f.config, snapshot);
+  assert.throws(
+    () => validateOwnerConfig({ ...f.config, piArgs: ['--agent-dir', f.dir] }),
+    /UNSAFE_PI_ARGS/,
+  );
+  validateOwnerConfig({ ...f.config, piArgs: ['--', '--agent-dir'] });
   const [root] = f.config.sessionRoots;
   assert.doesNotThrow(() =>
     validateOwnerConfig({ ...f.config, sessionRoots: [root, root + '-2'] }),

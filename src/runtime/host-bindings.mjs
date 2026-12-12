@@ -74,7 +74,10 @@ function tracker({ release, cancel, onError }) {
   };
 }
 
-export function createSdkHostBinding(session, { release, onError } = {}) {
+export function createSdkHostBinding(
+  session,
+  { release, onError, getSupportedThinkingLevels } = {},
+) {
   const tracked = tracker({
     release,
     onError,
@@ -120,6 +123,7 @@ export function createSdkHostBinding(session, { release, onError } = {}) {
       return { ...before, ...snapshot };
     },
     supportsImages: true,
+    supportsStrictThinking: typeof getSupportedThinkingLevels === 'function',
     supportsIdleOnly: true,
     reload: async ({ beforeDispatch, ...expected }) => {
       verify(expected);
@@ -149,7 +153,8 @@ export function createSdkHostBinding(session, { release, onError } = {}) {
           : admission.compact(session.sessionManager, nativeActivity, compact, pendingBashes > 0);
       }),
     setModel: createModelSetter({
-      state,
+      state: () => session,
+      getSupportedThinkingLevels,
       models: () => session.modelRuntime.getAvailableSnapshot(),
       setModel: (model) => tracked.track(session.setModel(model)),
       setThinkingLevel: (level) => session.setThinkingLevel(level),
@@ -211,7 +216,10 @@ export function createSdkHostBinding(session, { release, onError } = {}) {
   };
 }
 
-export function createRpcHostBinding(client, { release, reload, onError } = {}) {
+export function createRpcHostBinding(
+  client,
+  { release, reload, onError, getSupportedThinkingLevels } = {},
+) {
   if (
     ['getAvailableModels', 'setModel', 'setThinkingLevel'].some(
       (name) => typeof client?.[name] !== 'function',
@@ -240,6 +248,7 @@ export function createRpcHostBinding(client, { release, reload, onError } = {}) 
         return { ...identity(before), entries, leafId };
       }),
     supportsImages: true,
+    supportsStrictThinking: typeof getSupportedThinkingLevels === 'function',
     // RpcClient has no reload command. The host callback must atomically refuse
     // busy local work, invoke beforeDispatch immediately before native reload,
     // and await completion on the same writer. A prompt ACK is not completion;
@@ -264,7 +273,8 @@ export function createRpcHostBinding(client, { release, reload, onError } = {}) 
         }
       }),
     setModel: createModelSetter({
-      state,
+      state: () => client.getState(),
+      getSupportedThinkingLevels,
       models: () => client.getAvailableModels(),
       setModel: (model) => tracked.track(client.setModel(model.provider, model.id)),
       setThinkingLevel: (level) => tracked.track(client.setThinkingLevel(level)),

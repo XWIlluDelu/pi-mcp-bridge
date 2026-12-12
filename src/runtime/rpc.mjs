@@ -6,14 +6,9 @@ import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readLfLines } from '../core/lf-lines.mjs';
 import { nativeBusy, pendingMessages, ownerProtocol } from './attachment-protocol.mjs';
-import { sameModel, assertThinkingLevel } from '../ops/models.mjs';
-import {
-  assertPromptSelection,
-  hasPromptSettings,
-  promptOptions,
-  promptResult,
-} from '../ops/prompt-input.mjs';
-import { applyModelSettings, modelSettings } from '../ops/set-model.mjs';
+import { assertModelSelection, sameModel } from '../ops/models.mjs';
+import { hasPromptSettings, promptOptions, promptResult } from '../ops/prompt-input.mjs';
+import { applyModelSettings } from '../ops/set-model.mjs';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
@@ -524,30 +519,23 @@ export class PiRpc {
   // Active provider calls keep their captured model; later calls/queued inputs
   // consult the then-current selection. The Bridge lane orders our selection
   // and submission, not the complete run or unrelated native extension work.
-  async selectModel(
-    model,
-    { thinkingLevel, idle = false, nativeThinking = false, beforeDispatch } = {},
-  ) {
+  async selectModel(model, { thinkingLevel, forPrompt = false, beforeDispatch } = {}) {
     if (this.hasPendingCommand(...MODEL_COMMANDS))
       throw new OwnerFailure('MODEL_SELECTION_PENDING');
-    if (idle && this.hasPendingCommand('prompt'))
+    if (forPrompt && this.hasPendingCommand('prompt'))
       throw new OwnerFailure('PROMPT_ADMISSION_PENDING');
     const models = model ? (await this.command({ type: 'get_available_models' })).models : null;
     const requested = models?.find((entry) => sameModel(entry, model));
     if (model && !requested) throw new OwnerFailure('MODEL_UNAVAILABLE');
-    const ai =
-      !nativeThinking && thinkingLevel !== undefined ? await loadPiAi(this.installation) : null;
-    if (requested) assertThinkingLevel(requested, thinkingLevel, ai);
-    const selected = () => (idle ? this.assertIdle() : this.state());
+    const ai = forPrompt && thinkingLevel !== undefined ? await loadPiAi(this.installation) : null;
+    const selected = () => (forPrompt ? this.assertIdle() : this.state());
     const first = await selected();
-    if (!requested && !first.model) throw new OwnerFailure('MODEL_UNAVAILABLE');
     await beforeDispatch?.();
-    if (!requested) assertThinkingLevel(first.model, thinkingLevel, ai);
-    const options = { beforeDispatch, allowBusySelection: !idle };
+    const options = { beforeDispatch, allowBusySelection: !forPrompt };
     try {
       return await applyModelSettings(first, requested, thinkingLevel, {
         refresh: selected,
-        validate: (actual) => assertThinkingLevel(actual, thinkingLevel, ai),
+        getSupportedThinkingLevels: ai?.getSupportedThinkingLevels,
         setModel: async (target) => {
           const changed = await this.command(
             { type: 'set_model', provider: target.provider, modelId: target.id },
@@ -556,12 +544,7 @@ export class PiRpc {
           if (!sameModel(changed, target)) throw new Error('MODEL_SELECTION_CHANGED');
           return selected();
         },
-        setThinkingLevel: async (level) => {
-          const actual = await this.command({ type: 'set_thinking_level', level }, options);
-          if (ai && actual.thinkingLevel !== thinkingLevel)
-            throw new Error('MODEL_SELECTION_CHANGED');
-          return actual;
-        },
+        setThinkingLevel: (level) => this.command({ type: 'set_thinking_level', level }, options),
       });
     } catch (error) {
       if (error.message === 'MODEL_SELECTION_CHANGED')
@@ -582,7 +565,7 @@ export class PiRpc {
         return { status: 'skipped', reason: 'busy' };
       selection.model_selection = await this.selectModel(input.model, {
         thinkingLevel: input.thinking_level,
-        idle: true,
+        forPrompt: true,
         beforeDispatch: authorize,
       });
       await authorize();
@@ -595,20 +578,14 @@ export class PiRpc {
       {
         id: submissionId,
         type: 'prompt',
-        message: input.text,
+        message: input.text ?? '',
         ...(input.images ? { images: input.images } : {}),
         ...promptOptions(settings ? 'idle_only' : input.mode),
       },
       {
         onLate: onLate && ((result) => onLate(promptResult(result))),
         beforeDispatch: async (state) => {
-          if (settings) {
-            assertPromptSelection(input, state);
-            selection.model_selection = modelSettings({
-              model: state.model,
-              thinking_level: state.thinkingLevel,
-            });
-          }
+          if (settings) assertModelSelection(selection.model_selection, state);
           await authorize();
         },
       },

@@ -22,8 +22,11 @@ function checkSessionStat(stat, protectedPath) {
     throw new Error('UNSAFE_NATIVE_SESSION_STORAGE');
 }
 export async function assertSingleSessionFile(file, { allowMissing = false } = {}) {
-  const protectedPath = await sessionDirectory(file);
-  const stat = await fs.lstat(file).catch(allowMissing ? ifMissing : undefined);
+  // Before the first native write, even the per-project directory can be absent.
+  const missing = allowMissing ? ifMissing : undefined;
+  const protectedPath = await sessionDirectory(file).catch(missing);
+  if (protectedPath === null) return null;
+  const stat = await fs.lstat(file).catch(missing);
   if (!stat) return null;
   checkSessionStat(stat, protectedPath);
   return stat;

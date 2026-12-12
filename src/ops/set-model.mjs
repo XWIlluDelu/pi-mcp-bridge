@@ -3,10 +3,11 @@ import { parseAs, utf16String } from '../mcp/schema.mjs';
 import { modelPreferenceFields, modelIdentity, thinkingLevelSchema, sameModel } from './models.mjs';
 
 export const modelSettingsSchema = z
-  .strictObject(modelPreferenceFields)
-  .refine((args) => args.model !== undefined || args.thinking_level !== undefined, {
-    message: 'Model or thinking level required',
-  });
+  .strictObject({ ...modelPreferenceFields, requireExact: z.boolean().optional() })
+  .refine(
+    ({ model, thinking_level, requireExact }) =>
+      thinking_level !== undefined || (!requireExact && model !== undefined),
+  );
 
 export const sessionSettingsSchema = z
   .strictObject({
@@ -28,36 +29,52 @@ export async function applyModelSettings(
   selected,
   target,
   level,
-  { setModel, setThinkingLevel, refresh, validate },
+  { setModel, setThinkingLevel, refresh, getSupportedThinkingLevels },
 ) {
   if (!target && !selected.model) throw new Error('MODEL_UNAVAILABLE');
+  // Explicit prompt effort must be supported before either setter runs.
+  // Standalone changes and inherited effort use Pi's native clamping.
+  if (getSupportedThinkingLevels) {
+    target ??= selected.model;
+    if (typeof target.reasoning !== 'boolean') throw new Error('THINKING_SUPPORT_UNKNOWN');
+    if (!getSupportedThinkingLevels(target).includes(level))
+      throw new Error('THINKING_LEVEL_UNSUPPORTED');
+  }
   if (target && !sameModel(selected.model, target)) {
     level ??= selected.thinkingLevel;
     selected = await setModel(target, level);
   } else if (refresh) selected = await refresh();
   if (target && !sameModel(selected.model, target)) throw new Error('MODEL_SELECTION_CHANGED');
-  validate?.(selected.model);
   if (level !== undefined && selected.thinkingLevel !== level) {
     selected = await setThinkingLevel(level);
-    if (target && !sameModel(selected.model, target)) throw new Error('MODEL_SELECTION_CHANGED');
+    if (
+      (target && !sameModel(selected.model, target)) ||
+      (getSupportedThinkingLevels && selected.thinkingLevel !== level)
+    )
+      throw new Error('MODEL_SELECTION_CHANGED');
   }
   return modelSettings({ model: selected.model, thinking_level: selected.thinkingLevel });
 }
 
-// Bind public native setters without prompt admission.
 // Keep a truly unfinished setter fenced even if its IPC caller has disconnected.
-export function createModelSetter({ state, models, setModel, setThinkingLevel }) {
+export function createModelSetter({
+  state,
+  models,
+  setModel,
+  setThinkingLevel,
+  getSupportedThinkingLevels,
+}) {
   let pending = false;
-  const select = async ({ model, thinking_level, sessionFile, sessionId, beforeDispatch }) => {
-    if (!modelSettingsSchema.safeParse({ model, thinking_level }).success)
-      throw new Error('INVALID_ARGUMENTS');
+  const select = async (request) => {
+    const { model, thinking_level, requireExact } = request;
+    if (requireExact && !getSupportedThinkingLevels) throw new Error('THINKING_SUPPORT_UNKNOWN');
     if (pending) throw new Error('MODEL_SELECTION_PENDING');
     pending = true;
     let dispatched = false;
     try {
       const checked = async () => {
         const value = await state();
-        if (value.sessionFile !== sessionFile || value.sessionId !== sessionId)
+        if (value.sessionFile !== request.sessionFile || value.sessionId !== request.sessionId)
           throw new Error('RUNTIME_SESSION_CHANGED');
         return value;
       };
@@ -69,10 +86,11 @@ export function createModelSetter({ state, models, setModel, setThinkingLevel })
         selected = await checked();
       }
       const before = async () => {
-        await beforeDispatch?.();
+        await request.beforeDispatch?.();
         dispatched = true;
       };
       return await applyModelSettings(selected, target, thinking_level, {
+        getSupportedThinkingLevels: requireExact ? getSupportedThinkingLevels : undefined,
         async setModel(target, level) {
           if (!thinkingLevelSchema.safeParse(level).success)
             throw new Error('INVALID_MODEL_SELECTION');

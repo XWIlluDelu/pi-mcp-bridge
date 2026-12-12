@@ -66,39 +66,52 @@ export async function syncDir(dir) {
 // Path integrity is shared by control and native storage. A private ancestor
 // protects native umask descendants; a sticky ancestor such as /tmp protects
 // owner-controlled entries, but an ordinary writable ancestor can replace them.
-async function directoryIntegrity(dir, code, requirePrivate = false) {
+async function directoryIntegrity(dir, code, { requirePrivate, createBelow } = {}) {
   const reject = () => {
     throw new Error(code);
   };
   if (typeof dir !== 'string' || !path.isAbsolute(dir) || path.resolve(dir) !== dir) reject();
+  if (createBelow && path.resolve(createBelow) !== createBelow) reject();
   const components = dir.split(path.sep).filter(Boolean);
   let current = path.parse(dir).root,
+    belowRoot = false,
     protectedPath = false;
   for (let index = 0; index <= components.length; index++) {
     if (index) current = path.join(current, components[index - 1]);
-    const stat = await fs.lstat(current);
+    // Only create descendants of a validated, existing root. Check each new
+    // component even if another first writer created it while we waited.
+    let stat = await fs.lstat(current).catch(belowRoot ? ifMissing : undefined);
+    if (!stat) {
+      await fs.mkdir(current, { mode: 0o700 }).catch((error) => {
+        if (error.code !== 'EEXIST') throw error;
+      });
+      stat = await fs.lstat(current);
+    }
     const owned = stat.uid === process.getuid();
-    const leaf = index === components.length;
+    const boundary = index === components.length || current === createBelow;
     if (!stat.isDirectory()) reject();
     if (!protectedPath) {
       if (!owned && stat.uid !== 0) reject();
-      const stickyAncestor = !leaf && Boolean(stat.mode & 0o1000);
+      const stickyAncestor = !boundary && Boolean(stat.mode & 0o1000);
       if (stat.mode & 0o022 && !stickyAncestor) reject();
       if (owned && !(stat.mode & 0o077)) protectedPath = true;
     }
-    if (leaf && (!owned || (requirePrivate && stat.mode & 0o077))) reject();
+    if (boundary) {
+      if (!owned || (requirePrivate && stat.mode & 0o077)) reject();
+      if ((await fs.realpath(current)) !== current) reject();
+      belowRoot = true;
+    }
   }
-  if ((await fs.realpath(dir)) !== dir) reject();
   return protectedPath;
 }
 export async function assertPrivateDirectory(
   dir,
   { code = 'STORAGE_NOT_PRIVATE_CANONICAL_DIRECTORY' } = {},
 ) {
-  await directoryIntegrity(dir, code, true);
+  await directoryIntegrity(dir, code, { requirePrivate: true });
 }
-export function assertNativeDirectory(dir) {
-  return directoryIntegrity(dir, 'UNSAFE_NATIVE_SESSION_STORAGE');
+export function assertNativeDirectory(dir, { createBelow } = {}) {
+  return directoryIntegrity(dir, 'UNSAFE_NATIVE_SESSION_STORAGE', { createBelow });
 }
 export async function readBoundedBytes(stream, limit, overflowError) {
   const chunks = [];

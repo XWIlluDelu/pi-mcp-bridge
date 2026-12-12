@@ -18,12 +18,6 @@ export const modelPreferenceFields = {
   model: modelSelectionSchema.optional(),
   thinking_level: thinkingLevelSchema.optional(),
 };
-export function assertThinkingLevel(model, level, ai) {
-  if (!ai) return;
-  if (typeof model?.reasoning !== 'boolean') throw new Error('THINKING_SUPPORT_UNKNOWN');
-  if (!ai.getSupportedThinkingLevels(model).includes(level))
-    throw new Error('THINKING_LEVEL_UNSUPPORTED');
-}
 export const modelsSchema = z.strictObject({
   offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   limit: z.number().int().min(1).max(100).optional(),
@@ -39,6 +33,14 @@ export function modelState(state) {
 }
 
 export const sameModel = (a, b) => !!a && !!b && a.provider === b.provider && a.id === b.id;
+export function assertModelSelection(input, state) {
+  if (
+    (input.model && !sameModel(input.model, state.model)) ||
+    (input.thinking_level !== undefined && state.thinkingLevel !== input.thinking_level)
+  )
+    throw new Error('MODEL_SELECTION_CHANGED');
+}
+
 const numberOrNull = (value) => (Number.isSafeInteger(value) && value > 0 ? value : null);
 const textOrNull = (value) => (typeof value === 'string' && value.length <= 256 ? value : null);
 

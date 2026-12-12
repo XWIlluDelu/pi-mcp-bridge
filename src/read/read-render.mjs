@@ -87,7 +87,7 @@ function* messageParts(message, emit) {
   const identity = pick(message, messageIdentity);
   if (message.role === 'bashExecution') {
     Object.assign(identity, pick(message, commandStatus));
-    for (const key of ['command', 'fullOutputPath'])
+    for (const key of ['command', 'fullOutputPath', 'fullOutputError'])
       if (typeof meta[key] === 'string' && jsonBytes(meta[key]) <= 256) identity[key] = meta[key];
   }
   const nested = meta.nestedCalls;

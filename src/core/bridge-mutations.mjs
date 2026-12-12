@@ -178,7 +178,6 @@ async function setSessionModel(bridge, args, { target, requestContext, markForAu
   await authorized();
   const actual = await runtime.selectModel(args.model, {
     thinkingLevel: args.thinking_level,
-    nativeThinking: true,
     beforeDispatch: authorized,
   });
   if (args.name !== undefined) {
@@ -309,7 +308,7 @@ async function createSession(bridge, args, admission) {
     return await bridge.locked(child.id, async () => {
       bridge.registerInput(child.id, mutation);
       checkInput();
-      await persistSession(child, prepared.entries);
+      await persistSession(prepared);
       created = true;
       bridge.sessionFiles.set(child.id, child.file);
       if (!input) return { status: 'created', created, session_id: child.id };

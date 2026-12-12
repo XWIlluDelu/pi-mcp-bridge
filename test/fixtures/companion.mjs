@@ -3,7 +3,7 @@
 // Hand-built test APIs supply the members they observe; the remaining
 // ExtensionAPI members the companion uses are inert, never absent.
 import companion from '../../src/runtime/companion.mjs';
-import { AgentSession, buildSessionProjection } from './pi.mjs';
+import { AgentSession, buildSessionProjection, getSupportedThinkingLevels } from './pi.mjs';
 
 const inert = {
   on: () => {},
@@ -19,7 +19,11 @@ const inert = {
 
 function loadCompanion(pi, projection = buildSessionProjection) {
   for (const [name, value] of Object.entries(inert)) if (!(name in pi)) pi[name] = value;
-  return companion(pi, { AgentSession, buildSessionProjection: projection });
+  return companion(pi, {
+    AgentSession,
+    buildSessionProjection: projection,
+    getSupportedThinkingLevels,
+  });
 }
 
 export default function attachExtension(pi) {

@@ -4,7 +4,8 @@ import fs from 'node:fs/promises';
 import { reloadAdmission } from './reload-admission.mjs';
 import { parseCompactInput, compactContext, compactMetadata } from '../ops/compact.mjs';
 import { modelState } from '../ops/models.mjs';
-import { createModelSetter } from '../ops/set-model.mjs';
+import { createModelSetter, modelSettingsSchema } from '../ops/set-model.mjs';
+import { parseAs } from '../mcp/schema.mjs';
 import { requestStop, stopReceipt, withdrawalCollector } from '../ops/stop-execution.mjs';
 import path from 'node:path';
 import { homedir } from 'node:os';
@@ -51,7 +52,10 @@ import {
 const replacements = (globalThis[Symbol.for('pi-mcp-bridge.companion-replacements')] ??= new Map());
 const replacementKey = (dir, file) => `${dir}\0${file}`;
 
-export default async function attachExtension(pi, { AgentSession, buildSessionProjection } = {}) {
+export default async function attachExtension(
+  pi,
+  { AgentSession, buildSessionProjection, getSupportedThinkingLevels } = {},
+) {
   const profile = await companionProfile();
   if (!profile) return;
   if (typeof buildSessionProjection !== 'function' || typeof AgentSession !== 'function')
@@ -314,6 +318,7 @@ export default async function attachExtension(pi, { AgentSession, buildSessionPr
           throw new OwnerFailure('RUNTIME_SESSION_CHANGED');
       }
       const setModel = createModelSetter({
+        getSupportedThinkingLevels,
         state: () => {
           check();
           return {
@@ -379,8 +384,7 @@ export default async function attachExtension(pi, { AgentSession, buildSessionPr
           } else if (request.op === 'set_model') {
             data = await trackMutation(
               setModel({
-                model: args.model,
-                thinking_level: args.thinking_level,
+                ...parseAs(modelSettingsSchema, args, 'INVALID_ARGUMENTS'),
                 ...ownerIdentity(record),
                 beforeDispatch: check,
               }),
@@ -402,7 +406,10 @@ export default async function attachExtension(pi, { AgentSession, buildSessionPr
           } else if (request.op === 'send') {
             if (compacting()) throw new OwnerFailure('COMPACTION_PENDING');
             if (setModel.pending) throw new OwnerFailure('MODEL_SELECTION_PENDING');
-            const input = attachedPromptInput(args);
+            const input = attachedPromptInput(args, {
+              model: ctx.model,
+              thinkingLevel: pi.getThinkingLevel(),
+            });
             const rejection = remotePromptRejection(input.text),
               currentActivity = activity();
             if (rejection) data = rejection;
@@ -457,6 +464,7 @@ export default async function attachExtension(pi, { AgentSession, buildSessionPr
       await updateOwner(dir, session, record, {
         phase: 'ready',
         imagesSupported: true,
+        strictThinkingSupported: typeof getSupportedThinkingLevels === 'function',
         ...ownerProtocol,
         reloadSupported: true,
       });

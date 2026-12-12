@@ -267,6 +267,7 @@ const messageFields = [
   'truncated',
   'excludeFromContext',
   'fullOutputPath',
+  'fullOutputError',
   'fromId',
   'firstKeptEntryId',
   'tokensBefore',
