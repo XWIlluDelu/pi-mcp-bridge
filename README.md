@@ -67,7 +67,7 @@ After your MCP client connects:
 ## CLI commands
 
 ```sh
-pi-mcp-bridge init [owner.json] [--project DIR] [--http-port PORT] [--allow-command] [--allow-delete]
+pi-mcp-bridge init [owner.json] [--project DIR] [--http-port PORT] [--allow-command] [--allow-delete] [--force]
 pi-mcp-bridge doctor [owner.json] [--json]
 pi-mcp-bridge stdio <owner.json>
 pi-mcp-bridge http <owner.json>
@@ -77,7 +77,9 @@ pi-mcp-bridge release <owner.json> <session_id> [--interrupt]
 pi-mcp-bridge reset <owner.json> <session_id> --confirm-local-closed
 ```
 
-Direct `node src/server.mjs` and `node src/http-server.mjs` entry points remain unchanged for existing setups and systemd units.
+Place the optional configuration path before the flags. Command access, deletion and overwriting an existing configuration each require the corresponding flag. These flags take no value.
+
+Existing setups and systemd units can still run `node src/server.mjs` and `node src/http-server.mjs` directly.
 
 ## Documentation
 

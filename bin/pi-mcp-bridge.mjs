@@ -1,10 +1,12 @@
 #!/usr/bin/env node
+import { parseArgs } from 'node:util';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ACTIONS } from '../src/core/permissions.mjs';
 import { readOwnerConfig, registryDirectory } from '../src/core/owner-config.mjs';
 import { loadHttpConfig } from '../src/mcp/http-config.mjs';
 import { assertNativeDirectory, assertPrivateDirectory, ifMissing } from '../src/core/storage.mjs';
@@ -36,32 +38,26 @@ async function canonicalEnsureDir(dir, mode = 0o700) {
   return fs.realpath(dir);
 }
 
-function parseFlags(args) {
-  const flags = {};
-  const positionals = [];
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (!arg.startsWith('--')) {
-      positionals.push(arg);
-      continue;
-    }
-    const eq = arg.indexOf('=');
-    if (eq > 0) {
-      flags[arg.slice(2, eq)] = arg.slice(eq + 1);
-    } else if (['force', 'allow-command', 'allow-delete', 'json'].includes(arg.slice(2))) {
-      flags[arg.slice(2)] = true;
-    } else if (i + 1 < args.length) {
-      flags[arg.slice(2)] = args[++i];
-    } else {
-      flags[arg.slice(2)] = true;
-    }
-  }
-  return { flags, positionals };
+function configArgs(args, options) {
+  const file = args[0]?.startsWith('-') ? undefined : args[0];
+  const { values: flags } = parseArgs({
+    args: file === undefined ? args : args.slice(1),
+    options: { json: { type: 'boolean' }, ...options },
+  });
+  const configPath = path.resolve(file ?? path.join(defaultConfigDir(), 'owner.json'));
+  return { flags, configPath };
 }
 
 export async function initConfig(args = []) {
-  const { flags, positionals } = parseFlags(args);
-  const configPath = path.resolve(positionals[0] ?? path.join(defaultConfigDir(), 'owner.json'));
+  const { flags, configPath } = configArgs(args, {
+    project: { type: 'string' },
+    sessions: { type: 'string' },
+    state: { type: 'string' },
+    'http-port': { type: 'string' },
+    force: { type: 'boolean' },
+    'allow-command': { type: 'boolean', default: false },
+    'allow-delete': { type: 'boolean', default: false },
+  });
   const configDir = await canonicalEnsureDir(path.dirname(configPath), 0o700);
   const resolvedConfig = path.join(configDir, path.basename(configPath));
 
@@ -99,15 +95,7 @@ export async function initConfig(args = []) {
     ...(attachmentDir ? { attachmentDir } : {}),
     sessionRoots: [sessionsDir],
     folders: [{ path: project }],
-    defaults: {
-      list: false,
-      read: false,
-      send: false,
-      command: false,
-      stop: false,
-      create: false,
-      delete: false,
-    },
+    defaults: Object.fromEntries(ACTIONS.map((action) => [action, false])),
     grants: [
       {
         folder: project,
@@ -116,14 +104,14 @@ export async function initConfig(args = []) {
         send: true,
         stop: true,
         create: true,
-        command: Boolean(flags['allow-command']),
-        delete: Boolean(flags['allow-delete']),
+        command: flags['allow-command'],
+        delete: flags['allow-delete'],
       },
     ],
   };
 
   let tokenFile;
-  if (flags['http-port']) {
+  if (flags['http-port'] !== undefined) {
     const port = Number(flags['http-port']);
     if (!Number.isInteger(port) || port < 1 || port > 65535)
       throw new Error(`Invalid --http-port: ${flags['http-port']}`);
@@ -170,8 +158,7 @@ export async function initConfig(args = []) {
 }
 
 export async function runDoctor(args = []) {
-  const { flags, positionals } = parseFlags(args);
-  const configPath = path.resolve(positionals[0] ?? path.join(defaultConfigDir(), 'owner.json'));
+  const { flags, configPath } = configArgs(args);
   const checks = [];
   const record = (name, ok, detail, warn = false) =>
     checks.push({ name, status: ok ? 'ok' : warn ? 'warn' : 'fail', detail });
@@ -217,7 +204,7 @@ export async function runDoctor(args = []) {
 
     try {
       const { installation } = await resolvePiLaunch(config);
-      record('pi', true, `${installation.command} (${installation.source})`);
+      record('pi', true, `${installation.command} (${installation.version})`);
     } catch (error) {
       record('pi', false, error.code ?? error.message);
     }
@@ -300,7 +287,7 @@ function usage() {
   console.log(`pi-mcp-bridge — MCP bridge for native local Pi sessions
 
 Usage:
-  pi-mcp-bridge init [owner.json] [--project DIR] [--http-port PORT] [--force]
+  pi-mcp-bridge init [owner.json] [--project DIR] [--http-port PORT] [--allow-command] [--allow-delete] [--force]
   pi-mcp-bridge doctor [owner.json] [--json]
   pi-mcp-bridge stdio <owner.json>
   pi-mcp-bridge http <owner.json>
