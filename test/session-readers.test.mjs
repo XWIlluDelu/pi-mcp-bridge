@@ -10,7 +10,7 @@ import { reserveHostSession } from '../src/runtime/host-adapter.mjs';
 
 import { buildSessionProjection } from './fixtures/pi.mjs';
 import { prepareContextRead, assertReadSnapshot } from '../src/read/context-read.mjs';
-import { readSchema } from '../src/read/read-schema.mjs';
+import { contextSelection, readSchema } from '../src/read/read-schema.mjs';
 import { captureSessionRead } from '../src/compat/session-readers.mjs';
 
 const body = 'MEMORY_CONTEXT 漢😀\n\n'.repeat(900);
@@ -93,7 +93,6 @@ test('native branch evidence uses the requested raw chain and treats incomplete 
 
 test('readers reuse one native capture for branch selection and may omit its content', async () => {
   let acquired = 0;
-  const args = { session_id: 'reader-fixture' };
   const native = {
     leaf_id: 'captured',
     units: [{ type: 'text', source: { entry_id: 'captured' } }],
@@ -101,41 +100,30 @@ test('readers reuse one native capture for branch selection and may omit its con
   };
   const context = {
     owner: { leaf_id: 'older' },
+    session: { id: 'reader-fixture' },
+    selection: contextSelection(),
     nativeRead: async () => {
       acquired++;
       return native;
     },
   };
+  const capture = (read) => captureSessionRead([{ id: 'fixture', read }], context);
   for (const includeNative of [true, false]) {
-    const result = await captureSessionRead(
-      {
-        id: 'fixture',
-        read: async ({ nativeRead }) => {
-          assert.equal(await nativeRead({ entry_ids: ['captured', 'captured'] }), native);
-          assert.equal(await nativeRead({ entry_ids: ['captured'] }), native);
-          assert.equal(await nativeRead(), native);
-          return { native: includeNative, items: [] };
-        },
-      },
-      context,
-      args,
-    );
+    const result = await capture(async ({ nativeRead }) => {
+      assert.equal(await nativeRead({ entry_ids: ['captured', 'captured'] }), native);
+      assert.equal(await nativeRead({ entry_ids: ['captured'] }), native);
+      assert.equal(await nativeRead(), native);
+      return { native: includeNative, items: [] };
+    });
     assert.equal(result.leaf_id, 'captured');
     assert.equal(result.units.length, includeNative ? 1 : 0);
   }
   assert.equal(acquired, 2);
   await assert.rejects(
-    captureSessionRead(
-      {
-        id: 'fixture',
-        read: async ({ nativeRead }) => {
-          await nativeRead({ entry_ids: ['captured'] });
-          await nativeRead({ entry_ids: ['another'] });
-        },
-      },
-      context,
-      args,
-    ),
+    capture(async ({ nativeRead }) => {
+      await nativeRead({ entry_ids: ['captured'] });
+      await nativeRead({ entry_ids: ['another'] });
+    }),
     (error) => error.message === 'SESSION_READER_FAILED' && error.detail === 'INVALID_SESSION_READ',
   );
   assert.equal(acquired, 3, 'changing the requested facts must not silently reacquire');
@@ -209,15 +197,25 @@ test('reader routing uses the captured capabilities and selects again for a new 
     submit: () => assert.fail('Read must not submit work'),
   });
   const read = () => bridge.read({ session_id: session.id });
-  const unregisterComposed = bridge.compatibilityServices.sessionReaders.register('secondary', {
-    matches: () => true,
-    read: () => ({
-      items: [{ id: 'extra', kind: 'memory', text: 'Composed memory from second reader' }],
-    }),
-  });
+  await fs.writeFile(
+    f.store,
+    JSON.stringify([{ id: 'secondary:extra', kind: 'memory', text: 'First reader' }]),
+  );
+  const unregisterComposed = bridge.compatibilityServices.sessionReaders.register(
+    'fixture-memory:secondary',
+    {
+      matches: () => true,
+      read: () => ({
+        items: [{ id: 'extra', kind: 'memory', text: 'Composed memory from second reader' }],
+      }),
+    },
+  );
   const composed = await read();
-  assert.deepEqual(composed.reader.readers, ['fixture-memory', 'secondary']);
-  assert.ok(composed.items.some((item) => item.text.includes('Composed memory')));
+  assert.deepEqual(composed.reader.readers, ['fixture-memory', 'fixture-memory:secondary']);
+  assert.deepEqual(
+    composed.items.map((item) => item.text),
+    ['First reader', 'Composed memory from second reader'],
+  );
   unregisterComposed();
   const unregisterExclusive = bridge.compatibilityServices.sessionReaders.register('conflict', {
     exclusive: true,

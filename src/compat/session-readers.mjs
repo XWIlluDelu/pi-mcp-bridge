@@ -4,7 +4,7 @@ import { parseAs } from '../mcp/schema.mjs';
 import { appendSnapshotUnit, READ_CONTRACT, validateReadEntryIds } from '../read/context-read.mjs';
 import { READ_SNAPSHOT_LIMIT, readSnapshotBytes } from '../read/read-snapshots.mjs';
 import { jsonBytes } from '../mcp/response-budget.mjs';
-import { CONTENT_KINDS, contentKind, contextSelection } from '../read/read-schema.mjs';
+import { CONTENT_KINDS, contentKind } from '../read/read-schema.mjs';
 import { matchesReadText } from '../read/read-navigation.mjs';
 
 const count = z.number().int().nonnegative();
@@ -96,8 +96,7 @@ export class SessionReaders {
   }
 }
 
-export async function captureSessionRead(selected, context, args, query) {
-  const readers = Array.isArray(selected) ? selected : [selected];
+export async function captureSessionRead(readers, context, query) {
   let nativeCapture, entryIds;
   const nativeRead = (options = {}) => {
     const { entry_ids } = parseAs(nativeOptions, options, 'INVALID_SESSION_READ');
@@ -106,14 +105,11 @@ export async function captureSessionRead(selected, context, args, query) {
       throw new Error('INVALID_SESSION_READ');
     if (!nativeCapture) {
       entryIds = ids;
-      nativeCapture = Promise.resolve().then(() =>
-        context.nativeRead(ids === undefined ? undefined : { entry_ids: ids }),
-      );
+      nativeCapture = context.nativeRead(ids && { entry_ids: ids });
     }
     return nativeCapture;
   };
-  const selection = context.selection ?? contextSelection(args);
-  const { content } = selection;
+  const { content } = context.selection;
   const enabled = (kind) => Boolean(content[contentKind(kind)]);
   const target = { units: [], accountedBytes: 0 };
   const coverage = [];
@@ -122,13 +118,13 @@ export async function captureSessionRead(selected, context, args, query) {
   for (const reader of readers) {
     let value;
     try {
-      value = await reader.read({ ...context, selection, nativeRead });
+      value = await reader.read({ ...context, nativeRead });
     } catch (cause) {
       throw readerError(cause);
     }
     const result = parseAs(readerResponse, value, 'INVALID_SESSION_READ');
     if (result.native) includeNative = true;
-    const prefix = multi ? `${reader.id}:` : '';
+    const itemId = (id) => (multi ? JSON.stringify([reader.id, id]) : id);
     const items = new Map(result.items.map((item) => [item.id, item]));
     if (items.size !== result.items.length) throw new Error('INVALID_SESSION_READ');
     const keep = new Set();
@@ -154,14 +150,14 @@ export async function captureSessionRead(selected, context, args, query) {
         !CONTENT_KINDS.includes(item.kind) && kind === 'native' ? { content_kind: item.kind } : {};
       appendSnapshotUnit(target, {
         type: kind,
-        source: { reader_item: prefix + item.id, ...originalKind },
+        source: { reader_item: itemId(item.id), ...originalKind },
         message: { role: 'custom', customType: item.kind, content: item.text },
         kind,
         title: item.title || undefined,
         preview: item.preview || undefined,
         provenance: item.source && { ...item.source, ...originalKind },
         branch_relation: item.branch_relation,
-        related: item.related?.map((link) => ({ ...link, id: prefix + link.id })),
+        related: item.related?.map((link) => ({ ...link, id: itemId(link.id) })),
       });
     }
     if (result.coverage) {
@@ -180,20 +176,22 @@ export async function captureSessionRead(selected, context, args, query) {
       READ_SNAPSHOT_LIMIT
   )
     throw new Error('READ_SNAPSHOT_TOO_LARGE');
+  const ids = readers.map((reader) => reader.id);
   const info = {
-    id: multi ? readers.map((r) => r.id).join('+') : readers[0].id,
-    ...(multi ? { readers: readers.map((r) => r.id) } : {}),
+    id: ids.join('+'),
+    ...(multi ? { readers: ids } : {}),
     ...(coverage.length ? { coverage } : {}),
   };
   return {
     contract: READ_CONTRACT,
     view: 'adapted',
     reader: info,
-    session_id: args.session_id,
+    session_id: context.session.id,
     leaf_id: capture ? capture.leaf_id : context.owner.leaf_id,
     selection: native?.selection ?? null,
     omissions: native?.omissions ?? null,
-    ...(native?.commands ? { commands: native.commands } : {}),
+    commands: native?.commands,
+    images: native?.images,
     units: native ? target.units.concat(native.units) : target.units,
     live: native?.live ?? null,
   };

@@ -1,5 +1,7 @@
 import { nativeOwner } from './fixtures/native-owner.mjs';
-import { message, text } from './fixtures/native-history.mjs';
+import { callBridgeTool } from '../src/mcp/protocol.mjs';
+import { pngImage } from './fixtures/image-input.mjs';
+import { append, message, text } from './fixtures/native-history.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -346,12 +348,29 @@ test('Bridge reference expansion rejects a changed native cwd without reacquirin
   assert.equal(f.acquisitions(), 1);
 });
 
-test('Bridge reference expansion supports refs from multiple captures of the same session', async (t) => {
-  const f = await bridgeFixture(t);
-  const first = await f.bridge.read({ session_id: f.id, range: { recent: 1 } });
-  const second = await f.bridge.read({ session_id: f.id, query: 'unique middle decision' });
-  const expanded = await f.bridge.read({ refs: [first.items[0].ref, second.items[0].ref] });
-  const text = JSON.stringify(expanded.items);
-  assert.match(text, /unique middle decision/);
-  assert.equal(expanded.presentation, 'source');
+test('image refs keep the projected attachment across edits and captures', async (t) => {
+  const { bridge, session, id: session_id } = await nativeOwner(t);
+  const original = pngImage(),
+    edited = pngImage();
+  await append(session, [message('m', null, 'user', [text('before'), original])]);
+  const before = await bridge.read({ session_id });
+  await append(session, [
+    {
+      type: 'context_edit',
+      id: 'edit',
+      parentId: 'm',
+      targetId: 'm',
+      replacement: { content: [text('after'), edited] },
+    },
+  ]);
+  const after = await bridge.read({ session_id, query: 'after' });
+  const refs = [after.items[0].ref, before.items[0].ref, after.items[0].ref];
+  const result = await callBridgeTool(bridge, 'read', { refs, include_images: true });
+  assert.deepEqual(result.content.slice(1), [edited, original]);
+  assert.equal(result.structuredContent.presentation, 'source');
+  assert.deepEqual(
+    result.structuredContent.items.map((item) => item.message.content[0].text),
+    ['after', 'before'],
+  );
+  assert.ok(!result.content[0].text.includes(edited.data));
 });

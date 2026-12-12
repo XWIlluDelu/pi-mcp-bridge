@@ -251,7 +251,7 @@ export function createMagicContextReader(options) {
   return {
     async matches(context) {
       // Explicit historical leaf requests route directly to native Session Context.
-      if (context.request?.leaf_id !== undefined) return false;
+      if (context.request.leaf_id !== undefined) return false;
       const project = withDatabase(database, (db) => sessionProject(db, context));
       return (
         typeof project === 'string' && project === (await projectIdentity(context.session.cwd))
@@ -261,12 +261,7 @@ export function createMagicContextReader(options) {
       if (context.request.leaf_id !== undefined)
         throw new Error('MAGIC_CONTEXT_EXPLICIT_LEAF_UNSUPPORTED');
       const identity = await projectIdentity(context.session.cwd);
-      const content = {
-        summary: 2,
-        memory: 3,
-        ...context.selection?.content,
-        ...context.request?.content,
-      };
+      const { content } = context.selection;
       const { capturedAt, compartments, summaryTotal, memories } = withDatabase(database, (db) => {
         if (sessionProject(db, context) !== identity)
           throw new Error('MAGIC_CONTEXT_SESSION_MISMATCH');
