@@ -34,9 +34,16 @@ test('CLI init and doctor create and validate a working owner configuration', as
     /OVERLAPPING_STORAGE/,
   );
   await initConfig([...args, '--force', '--allow-command']);
-  assert.equal(JSON.parse(await fs.readFile(configFile, 'utf8')).grants[0].command, true);
+  const updated = JSON.parse(await fs.readFile(configFile, 'utf8'));
+  assert.equal(updated.grants[0].command, true);
   assert.equal(await fs.readFile(created.tokenFile, 'utf8'), token);
-  assert.equal((await runDoctor([configFile, '--json'])).ok, true);
+  updated.piRuntime = { agentDir: root };
+  await fs.writeFile(configFile, JSON.stringify(updated));
+  const extensions = [path.relative(root, created.piCompanionExtension)];
+  await fs.writeFile(path.join(root, 'settings.json'), JSON.stringify({ extensions }));
+  const report = await runDoctor([configFile, '--json']);
+  assert.ok(report.ok);
+  assert.equal(report.checks.find((c) => c.name === 'tui-companion').status, 'ok');
 
   // Long state paths still need room for a Unix socket.
   const longState = path.join(root, 'Application Support', 'x'.repeat(80));

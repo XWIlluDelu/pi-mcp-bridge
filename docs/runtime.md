@@ -172,7 +172,7 @@ A custom `bash` callback returns native output. A `stop` callback returns
 lost. Command support requires bash plus cancel or stop. Remote stop requires
 the complete stop callback.
 
-See the [SDK and RPC integration examples](https://github.com/XWIlluDelu/pi-mcp-bridge/blob/main/test/host-integration.test.mjs).
+The source tree for your Bridge version includes SDK and RPC examples in `test/host-integration.test.mjs`.
 
 ## Open a Bridge session in a native terminal
 
