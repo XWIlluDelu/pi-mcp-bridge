@@ -24,20 +24,27 @@ const COMPARTMENTS = `
   SELECT id, sequence, title, content, p1, p2, p3, p4, start_message_id, end_message_id,
     start_block_index, end_block_index, rebase_status, created_at
   ${sessionCompartments} ORDER BY sequence ASC, id ASC`;
+const projectMemories = `
+  FROM memories WHERE project_path = ? AND status IN ('active', 'permanent')
+    AND superseded_by_memory_id IS NULL`;
+const unexpired = 'expires_at IS NULL OR expires_at > ?';
+const MEMORY_COUNTS = `
+  SELECT count(*) FILTER (WHERE ${unexpired}) AS total,
+    count(expires_at) FILTER (WHERE typeof(expires_at) <> 'integer'
+      OR expires_at NOT BETWEEN ${Number.MIN_SAFE_INTEGER} AND ${Number.MAX_SAFE_INTEGER}) AS invalid
+  ${projectMemories}`;
 const MEMORIES = `
   SELECT id, category, content, status, verification_status, updated_at, source_type,
-    source_session_id, expires_at, importance
-  FROM memories WHERE project_path = ? AND status IN ('active', 'permanent')
-    AND superseded_by_memory_id IS NULL
-  ORDER BY COALESCE(importance, 50) ASC, updated_at ASC, id ASC`;
+    source_session_id, importance
+  ${projectMemories} AND (${unexpired})
+  ORDER BY COALESCE(importance, 50) DESC, updated_at DESC, id DESC`;
 
-const isInt = (v) => Number.isSafeInteger(v);
+const isInt = Number.isSafeInteger;
 const isNullableInt = (v) => v === null || isInt(v);
 const isNullableStr = (v) => v === null || typeof v === 'string';
 
 function isValidCompartment(row) {
   return (
-    row &&
     isInt(row.id) &&
     isInt(row.sequence) &&
     typeof row.title === 'string' &&
@@ -57,33 +64,15 @@ function isValidCompartment(row) {
 
 function isValidMemory(row) {
   return (
-    row &&
     isInt(row.id) &&
     typeof row.category === 'string' &&
     typeof row.content === 'string' &&
-    (row.status === 'active' || row.status === 'permanent') &&
-    isNullableInt(row.expires_at) &&
-    (row.importance === null ||
-      (typeof row.importance === 'number' && Number.isFinite(row.importance))) &&
+    (row.importance === null || Number.isFinite(row.importance)) &&
     isNullableStr(row.verification_status) &&
     isInt(row.updated_at) &&
     isNullableStr(row.source_type) &&
     isNullableStr(row.source_session_id)
   );
-}
-
-function parseOptions(options) {
-  if (
-    !options ||
-    typeof options !== 'object' ||
-    Array.isArray(options) ||
-    Object.keys(options).some((key) => key !== 'database') ||
-    typeof options.database !== 'string' ||
-    !path.isAbsolute(options.database) ||
-    options.database.includes('\0')
-  )
-    throw new Error('MAGIC_CONTEXT_INVALID_OPTIONS');
-  return { database: options.database };
 }
 
 function withDatabase(database, read) {
@@ -94,9 +83,8 @@ function withDatabase(database, read) {
     throw new Error('MAGIC_CONTEXT_DATABASE_UNAVAILABLE', { cause });
   }
   try {
-    // These pragmas affect this connection only. BEGIN takes a coherent read
-    // snapshot; neither plugin initialization nor migration code is imported.
-    db.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=1000; BEGIN');
+    // Counts and selected rows must see the same committed snapshot.
+    db.exec('PRAGMA busy_timeout=1000; BEGIN');
     return read(db);
   } catch (cause) {
     if (cause.message?.startsWith('MAGIC_CONTEXT_')) throw cause;
@@ -131,7 +119,7 @@ async function projectIdentity(cwd) {
       const real = await fs.realpath(directory);
       if (real === directory || !(await hasGitMetadata(real))) return fallback;
     }
-    const env = { ...process.env, LC_ALL: 'C', LANG: 'C', GIT_OPTIONAL_LOCKS: '0' };
+    const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0' };
     for (const key of Object.keys(env)) {
       if (key.startsWith('GIT_') && key !== 'GIT_OPTIONAL_LOCKS') delete env[key];
     }
@@ -153,7 +141,6 @@ async function projectIdentity(cwd) {
       return `git:${roots[0]}`;
     } catch (cause) {
       if (cause.code !== 128 || cause.killed) throw cause;
-      if (/fatal: not a git repository \(or any/.test(cause.stderr)) return fallback;
       // An unborn repository uses the current directory identity in MC. Other
       // Git failures do not justify borrowing another project's memories.
       await git(['symbolic-ref', '--quiet', 'HEAD']);
@@ -200,7 +187,8 @@ function compartmentItem(row, capturedAt, relations) {
   if (row.start_block_index !== null) source.mc_start_block_index = row.start_block_index;
   if (row.end_block_index !== null) source.mc_end_block_index = row.end_block_index;
   const end = historyLeaf(row);
-  if (end) {
+  const branch = end ? relations[end] : 'unknown';
+  if (branch === 'on_branch' || branch === 'off_branch') {
     // MC folds tool results into the next user message, so its part indexes
     // and starting message do not describe an exact native range. Only expose
     // the ending entry as a historical leaf whose ancestry Bridge can verify.
@@ -217,7 +205,7 @@ function compartmentItem(row, capturedAt, relations) {
     text,
     preview,
     source,
-    branch_relation: end ? relations[end] : 'unknown',
+    branch_relation: branch,
   };
 }
 
@@ -243,10 +231,16 @@ function memoryItem(row, capturedAt) {
 }
 
 export function createMagicContextReader(options) {
-  const { database } = parseOptions(options);
-  // Prepare the actual queries to check the consumed schema at startup.
+  const database = options?.database;
+  if (
+    typeof database !== 'string' ||
+    !path.isAbsolute(database) ||
+    database.includes('\0') ||
+    Object.keys(options).some((key) => key !== 'database')
+  )
+    throw new Error('MAGIC_CONTEXT_INVALID_OPTIONS');
   withDatabase(database, (db) => {
-    for (const sql of [PROJECT, COMPARTMENTS, MEMORIES]) db.prepare(sql);
+    for (const sql of [PROJECT, COMPARTMENTS, MEMORY_COUNTS, MEMORIES]) db.prepare(sql);
   });
   return {
     async matches(context) {
@@ -258,31 +252,36 @@ export function createMagicContextReader(options) {
       );
     },
     async read(context) {
-      if (context.request.leaf_id !== undefined)
-        throw new Error('MAGIC_CONTEXT_EXPLICIT_LEAF_UNSUPPORTED');
       const identity = await projectIdentity(context.session.cwd);
       const { content } = context.selection;
-      const { capturedAt, compartments, summaryTotal, memories } = withDatabase(database, (db) => {
-        if (sessionProject(db, context) !== identity)
-          throw new Error('MAGIC_CONTEXT_SESSION_MISMATCH');
-        const capturedAt = Date.now();
-        const id = context.session.native_id;
-        const compartments = content.summary === 0 ? [] : db.prepare(COMPARTMENTS).all(id);
-        const summaryTotal =
-          content.summary === 0
-            ? db.prepare(`SELECT count(*) AS total ${sessionCompartments}`).get(id).total
-            : compartments.length;
-        if (compartments.some((row) => !isValidCompartment(row)))
-          throw new Error('MAGIC_CONTEXT_SCHEMA_MISMATCH');
-        // Validate timestamps before comparing so SQLite coercion cannot
-        // make an incompatible stored value active.
-        const memories = [];
-        for (const row of db.prepare(MEMORIES).iterate(identity)) {
-          if (!isValidMemory(row)) throw new Error('MAGIC_CONTEXT_SCHEMA_MISMATCH');
-          if (row.expires_at === null || row.expires_at > capturedAt) memories.push(row);
-        }
-        return { capturedAt, compartments, summaryTotal, memories };
-      });
+      const { capturedAt, compartments, summaryTotal, memories, memoryTotal } = withDatabase(
+        database,
+        (db) => {
+          if (sessionProject(db, context) !== identity)
+            throw new Error('MAGIC_CONTEXT_SESSION_MISMATCH');
+          const capturedAt = Date.now();
+          const id = context.session.native_id;
+          const compartments = content.summary === 0 ? [] : db.prepare(COMPARTMENTS).all(id);
+          const summaryTotal =
+            content.summary === 0
+              ? db.prepare(`SELECT count(*) AS total ${sessionCompartments}`).get(id).total
+              : compartments.length;
+          if (compartments.some((row) => !isValidCompartment(row)))
+            throw new Error('MAGIC_CONTEXT_SCHEMA_MISMATCH');
+          const { total: memoryTotal, invalid } = db
+            .prepare(MEMORY_COUNTS)
+            .get(capturedAt, identity);
+          if (invalid) throw new Error('MAGIC_CONTEXT_SCHEMA_MISMATCH');
+          // LIMIT -1 still makes SQLite build a temporary index for the full result.
+          let memories = [];
+          if (content.memory === -1) memories = db.prepare(MEMORIES).all(identity, capturedAt);
+          else if (content.memory > 0)
+            memories = db.prepare(`${MEMORIES} LIMIT ?`).all(identity, capturedAt, content.memory);
+          if (memories.some((row) => !isValidMemory(row)))
+            throw new Error('MAGIC_CONTEXT_SCHEMA_MISMATCH');
+          return { capturedAt, compartments, summaryTotal, memories, memoryTotal };
+        },
+      );
       const ids = [...new Set(compartments.map(historyLeaf).filter(Boolean))];
       // Bridge appends the same native capture after read() returns.
       const relations = ids.length
@@ -295,10 +294,7 @@ export function createMagicContextReader(options) {
               const end = historyLeaf(row);
               return !end || relations[end] !== 'off_branch';
             });
-      const last = (items, count) =>
-        count === -1 ? items : count === 0 ? [] : items.slice(-count);
-      const selectedSummaries = last(eligible, content.summary);
-      const selectedMemories = last(memories, content.memory);
+      const selectedSummaries = content.summary > 0 ? eligible.slice(-content.summary) : eligible;
       const excluded = compartments.length - eligible.length;
       return {
         native: true,
@@ -309,11 +305,11 @@ export function createMagicContextReader(options) {
             total: summaryTotal,
             ...(excluded ? { excluded } : {}),
           },
-          { type: 'memory', selected: selectedMemories.length, total: memories.length },
+          { type: 'memory', selected: memories.length, total: memoryTotal },
         ],
         items: [
           ...selectedSummaries.map((row) => compartmentItem(row, capturedAt, relations)),
-          ...selectedMemories.map((row) => memoryItem(row, capturedAt)),
+          ...memories.reverse().map((row) => memoryItem(row, capturedAt)),
         ],
       };
     },
