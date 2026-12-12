@@ -29,7 +29,6 @@ export class Bridge {
     this.configFile = configFile;
     const { grants, defaults, folders, sessionRoots, ...settings } = config;
     this.ownerSettings = structuredClone(settings);
-    this.cachedRequestPolicy = null;
     this.compatibilityServices = new CompatibilityServices();
     this.pool = new RuntimePool(config, factory, {
       compatibility: this.compatibilityServices,
@@ -231,11 +230,9 @@ export class Bridge {
   async captureRequestContext() {
     this.assertOpen();
     return diagnostics.measure('permission.snapshot', {}, async () => {
-      const loaded =
-        this.configFile &&
-        (await readOwnerConfig(this.configFile, { cached: this.cachedRequestPolicy }));
-      if (loaded?.unchanged) return this.cachedRequestPolicy.context;
-      const config = loaded?.config ?? this.config;
+      const config = this.configFile
+        ? (await readOwnerConfig(this.configFile)).config
+        : this.config;
       const { grants, defaults, folders, sessionRoots, ...settings } = config;
       // The file was already validated. A pending stateDir change also needs
       // to check the new roots against the active state directory.
@@ -245,7 +242,7 @@ export class Bridge {
         sessionRoots.some((root) => inside(root, active) || inside(active, root))
       )
         throw new Error('OVERLAPPING_STORAGE');
-      const context = Object.freeze({
+      return Object.freeze({
         permissions: Object.freeze({
           defaults: Object.freeze({ ...defaults }),
           grants: Object.freeze((grants ?? []).map((rule) => Object.freeze({ ...rule }))),
@@ -255,15 +252,13 @@ export class Bridge {
           sessionRoots: Object.freeze([...sessionRoots]),
         }),
         restartRequired: Object.freeze(
-          loaded
+          this.configFile
             ? [...new Set([...Object.keys(this.ownerSettings), ...Object.keys(settings)])].filter(
                 (key) => !isDeepStrictEqual(settings[key], this.ownerSettings[key]),
               )
             : [],
         ),
       });
-      if (loaded) this.cachedRequestPolicy = { raw: loaded.raw, config, context };
-      return context;
     });
   }
   async session(id, requestContext) {
