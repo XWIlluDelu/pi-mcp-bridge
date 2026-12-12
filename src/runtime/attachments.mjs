@@ -50,12 +50,14 @@ export function isReleasedOwner(record) {
   return record?.owner === null && record.phase === 'released' && record.noColdReacquire === true;
 }
 
+// Leave room for the longest PID and socket suffix on Linux and macOS.
+export const fitsSocketPath = (dir) =>
+  Buffer.byteLength(path.join(dir, '2147483647-12345678.sock')) <= 100;
 export async function privateDirectory(dir) {
   if (typeof dir !== 'string' || !path.isAbsolute(dir))
     throw new OwnerFailure('INVALID_ATTACHMENT_DIRECTORY');
   // Validate identically for bridge and extension, before either can treat a missing claim as safe.
-  if (Buffer.byteLength(path.join(dir, '2147483647-12345678.sock')) > 100)
-    throw new OwnerFailure('ATTACHMENT_SOCKET_PATH_TOO_LONG');
+  if (!fitsSocketPath(dir)) throw new OwnerFailure('ATTACHMENT_SOCKET_PATH_TOO_LONG');
   const canonical = path.resolve(dir);
   try {
     await assertPrivateDirectory(canonical, { code: 'INVALID_ATTACHMENT_DIRECTORY' });
