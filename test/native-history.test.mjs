@@ -1,3 +1,4 @@
+import { callBridgeTool } from '../src/mcp/protocol.mjs';
 import { shortTempDir } from './fixtures/temp-dir.mjs';
 import { message, text } from './fixtures/native-history.mjs';
 import { nativeOwner } from './fixtures/native-owner.mjs';
@@ -5,6 +6,7 @@ import { ALL_CONTENT } from '../src/read/read-schema.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 
 import { Bridge } from '../src/core/bridge.mjs';
 import { denyAllPermissions } from './fixtures/permissions.mjs';
@@ -68,8 +70,13 @@ test('discarded broken branches do not block native current context; traversed c
   assert.match(JSON.stringify(healthy.items), /CURRENT/);
 });
 
-test('current Pi can reopen a raw fork without changing the source', async (t) => {
-  const f = await nativeOwner(t);
+test('current Pi can reopen a raw fork in a new project directory without changing the source', async (t) => {
+  const f = await nativeOwner(t, {
+    configure({ config }) {
+      config.piArgs = [];
+      config.sessionRoots = [path.join(config.piRuntime.agentDir, 'sessions')];
+    },
+  });
   const image = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' };
   const rows = [
     message('u', null, 'user', [text('source task'), image]),
@@ -93,6 +100,7 @@ test('current Pi can reopen a raw fork without changing the source', async (t) =
   const fork = await f.bridge.create_session({ project: f.cwd, fork_from: f.id });
   assert.equal(fork.status, 'created', JSON.stringify(fork));
   const child = await f.bridge.session(fork.session_id);
+  assert.equal(path.dirname(path.dirname(child.file)), f.config.sessionRoots[0]);
   const manager = SessionManager.open(child.file);
   const entries = manager.getEntries();
   const first = entries.find((entry) => entry.message?.role === 'user');
@@ -104,4 +112,41 @@ test('current Pi can reopen a raw fork without changing the source', async (t) =
   assert.equal(kept.message.content[0].text, 'source answer');
   assert.notEqual(manager.getSessionId(), f.session.header.id);
   assert.deepEqual(await fs.readFile(f.session.file), before);
+});
+
+test('creation never follows a directory alias to create a missing subdirectory', async (t) => {
+  const f = await nativeOwner(t, {
+    seed: false,
+    configure({ config }) {
+      config.piArgs = ['--session-dir', path.join(config.sessionRoots[0], 'alias', 'new')];
+    },
+  });
+  await fs.symlink(f.cwd, path.join(f.config.sessionRoots[0], 'alias'));
+  const result = await f.bridge.create_session({ project: f.cwd });
+  assert.equal(result.reason, 'UNSAFE_NATIVE_SESSION_STORAGE');
+  await assert.rejects(fs.stat(path.join(f.cwd, 'new')), { code: 'ENOENT' });
+});
+
+test('offline rename preserves a final record without LF and never starts Pi', async (t) => {
+  const {
+    bridge,
+    session,
+    id: session_id,
+  } = await nativeOwner(t, {
+    factory: () => assert.fail('must not start Pi'),
+  });
+  const last = message('leaf', null, 'user', 'last input');
+  await fs.appendFile(session.file, JSON.stringify(last));
+  const renamed = await callBridgeTool(bridge, 'update_session', {
+    session_id,
+    name: ' Refactor\r\nauth flow ',
+  });
+  assert.deepEqual(renamed.structuredContent, { name: 'Refactor auth flow' });
+  const {
+    entries: [input, info],
+  } = await loadSession(session.file);
+  assert.deepEqual(input, last);
+  assert.equal(info.parentId, last.id);
+  const listed = await bridge.list_sessions({ session_id });
+  assert.equal(listed.sessions[0].name, 'Refactor auth flow');
 });

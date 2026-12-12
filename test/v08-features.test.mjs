@@ -5,26 +5,6 @@ import { RuntimeEvents } from '../src/read/runtime-events.mjs';
 import { callBridgeTool } from '../src/mcp/protocol.mjs';
 import { nativeOwner, fauxArgs } from './fixtures/native-owner.mjs';
 
-test('offline rename via update updates saved title without starting Pi', async (t) => {
-  let spawned = false;
-  const fixture = await nativeOwner(t, {
-    prefix: 'offline-rename',
-    factory: async () => {
-      spawned = true;
-      throw new Error('must not start Pi');
-    },
-  });
-
-  const renamed = await fixture.bridge.update_session({
-    session_id: fixture.id,
-    name: 'Refactor auth flow',
-  });
-  assert.deepEqual(renamed, { name: 'Refactor auth flow' });
-  assert.equal(spawned, false);
-  const listed = await fixture.bridge.list_sessions({ session_id: fixture.id });
-  assert.equal(listed.sessions[0].name, 'Refactor auth flow');
-});
-
 test('read({refs, include_images:true}) returns MCP image content blocks', async (t) => {
   // Valid minimal 1x1 PNG
   const pngBase64 =

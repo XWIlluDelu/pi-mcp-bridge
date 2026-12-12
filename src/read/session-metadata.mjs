@@ -65,15 +65,20 @@ function sanitizeContextUsage(usage) {
   return { tokens, context_window, percent };
 }
 
-export async function runtimeMetadata(pool, session) {
+export async function runtimeMetadata(bridge, session, waitMs) {
   const observed_at = new Date().toISOString();
   const inactive = (state) => ({
     status: { state, observed_at, pending_messages: null, model: null, thinking_level: null },
   });
   try {
-    const runtime = await pool.forRead(session);
+    const runtime = await bridge.pool.forRead(session);
     if (!runtime) return inactive('saved');
+    const baselineSequence = runtime.settlementSequence;
     const { state, status, pending } = await runtime.idleSnapshot();
+    if (waitMs > 0 && status === 'busy') {
+      await bridge.waitForSettlement(session.id, waitMs, { runtime, baselineSequence });
+      return runtimeMetadata(bridge, session);
+    }
     const selection = modelState(state);
     const context_usage = sanitizeContextUsage(state.contextUsage);
     return {

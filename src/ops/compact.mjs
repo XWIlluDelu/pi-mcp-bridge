@@ -1,11 +1,9 @@
 import { z } from 'zod';
 import { parseAs, utf16String } from '../mcp/schema.mjs';
-export const compactSchema = z.strictObject({
-  session_id: utf16String(128).min(1),
+export const compactInputSchema = z.strictObject({
   instructions: utf16String(100000).optional(),
   interrupt: z.boolean().optional(),
 });
-const compactInputSchema = compactSchema.omit({ session_id: true });
 export const parseCompactInput = (body) => parseAs(compactInputSchema, body, 'INVALID_ARGUMENTS');
 
 // Exact native messages only: never forward provider, extension or history text.

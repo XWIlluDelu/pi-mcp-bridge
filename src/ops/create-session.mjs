@@ -6,8 +6,13 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { resolvePiLaunch, loadPiSdk } from '../runtime/pi-installation.mjs';
 import { sessionKey, syncDir, assertNativeDirectory, writeNewFile } from '../core/storage.mjs';
+import { inside } from '../core/permissions.mjs';
 import { traceSessionBranch } from '../core/data.mjs';
 const exec = promisify(execFile);
+
+export function sessionNameEntry(name, parentId, timestamp = new Date().toISOString()) {
+  return { type: 'session_info', id: randomUUID(), parentId, timestamp, name };
+}
 
 // Fork committed native entries, never the Bridge read representation. An
 // in-memory manager forks the native branch and its current labels without opening a writer
@@ -22,7 +27,6 @@ export async function prepareSession(config, project, { name, parentSession, cap
       fileURLToPath(new URL('./native-create.mjs', import.meta.url)),
       JSON.stringify({
         sdkEntry: installation.sdkEntry,
-        roots: config.sessionRoots,
         args: config.piArgs ?? [],
         parentSession,
       }),
@@ -31,6 +35,8 @@ export async function prepareSession(config, project, { name, parentSession, cap
   );
   const { file, header, error } = JSON.parse(stdout);
   if (error) throw new Error(error);
+  const root = config.sessionRoots.find((root) => inside(path.dirname(file), root));
+  if (!root) throw new Error('NATIVE_SESSION_OUTSIDE_ROOTS');
   const { id, timestamp } = header;
   let entries = [];
   if (snapshot && snapshot.leafId !== null) {
@@ -42,22 +48,17 @@ export async function prepareSession(config, project, { name, parentSession, cap
     entries = manager.getEntries();
   }
   if (name !== undefined)
-    entries.push({
-      type: 'session_info',
-      id: randomUUID(),
-      parentId: entries.at(-1)?.id ?? null,
-      timestamp,
-      name,
-    });
+    entries.push(sessionNameEntry(name, entries.at(-1)?.id ?? null, timestamp));
   return {
     session: { id: sessionKey(file, id), header, file, cwd: project },
+    root,
     entries,
   };
 }
 
-export async function persistSession(session, entries) {
+export async function persistSession({ session, root, entries }) {
   const directory = path.dirname(session.file);
-  await assertNativeDirectory(directory);
+  await assertNativeDirectory(directory, { createBelow: root });
   const temporary = `${session.file}.${randomUUID()}.pending`;
   function* lines() {
     yield JSON.stringify(session.header) + '\n';

@@ -7,7 +7,8 @@ import { parseCompactInput, compactMetadata } from '../ops/compact.mjs';
 import { assertReadFeatures, nativeReadFeatures } from '../read/read-features.mjs';
 import { unavailableObservation } from '../read/context-observation.mjs';
 import { attachedPromptInput, remotePromptRejection } from '../ops/prompt-input.mjs';
-import { modelState, sameModel } from '../ops/models.mjs';
+import { parseAs } from '../mcp/schema.mjs';
+import { assertModelSelection, modelState } from '../ops/models.mjs';
 import { modelSettingsSchema, modelSettings } from '../ops/set-model.mjs';
 import { limitBashResult } from '../ops/bash-execution.mjs';
 import { stopReceipt, withdrawalCollector } from '../ops/stop-execution.mjs';
@@ -88,8 +89,8 @@ export async function reserveHostSession({
     if (!sameSessionIdentity(await readSessionIdentity(target.file), target))
       fail('RUNTIME_SESSION_CHANGED');
   }
-  async function state() {
-    const value = await callbacks.state();
+  async function state(options) {
+    const value = await callbacks.state(options);
     assertNativeIdentity(value);
     await assertIdentity();
     return value;
@@ -162,7 +163,7 @@ export async function reserveHostSession({
     }
     const entryStopSequence = stopSequence,
       stoppingAtEntry = active('stop');
-    const observed = await state();
+    const observed = await state({ includeContextUsage: op === 'state' });
     if (active('reload') && !['state', 'read', 'read_features'].includes(op))
       fail('RELOAD_IN_PROGRESS');
     if (Object.hasOwn(ownerControlSchemas, op) && !ownerControlSchemas[op].safeParse(args).success)
@@ -173,7 +174,9 @@ export async function reserveHostSession({
         fail('STOP_IN_PROGRESS');
       if (phase !== 'ready') fail('RUNTIME_SESSION_CHANGED');
     };
-    if (op === 'state')
+    if (op === 'state') {
+      const usage = observed.contextUsage;
+      const finite = (value) => (Number.isFinite(value) ? value : null);
       return {
         ...identity,
         generation: record.generation,
@@ -185,6 +188,11 @@ export async function reserveHostSession({
         isCompacting: typeof observed.isCompacting === 'boolean' ? observed.isCompacting : null,
         isBashRunning: typeof observed.isBashRunning === 'boolean' ? observed.isBashRunning : null,
         pendingMessageCount: pendingMessages(observed),
+        contextUsage: usage && {
+          tokens: finite(usage.tokens),
+          contextWindow: finite(usage.contextWindow),
+          percent: finite(usage.percent),
+        },
         ...modelState(observed),
         capabilities: {
           send: true,
@@ -192,6 +200,7 @@ export async function reserveHostSession({
           stop: typeof callbacks.stop === 'function',
         },
       };
+    }
     if (op === 'read_features') {
       const features = callbacks.readFeatures
         ? assertReadFeatures(await callbacks.readFeatures())
@@ -224,8 +233,8 @@ export async function reserveHostSession({
       if (!data) fail('RELOAD_UNCONFIRMED');
     } else if (op === 'set_model') {
       if (typeof callbacks.setModel !== 'function') fail('MODEL_SELECTION_UNSUPPORTED');
-      const input = modelSettingsSchema.safeParse(args);
-      if (!input.success) fail('INVALID_ARGUMENTS');
+      const input = parseAs(modelSettingsSchema, args, 'INVALID_ARGUMENTS');
+      if (input.requireExact && !callbacks.supportsStrictThinking) fail('THINKING_SUPPORT_UNKNOWN');
       if (active('set_model')) fail('MODEL_SELECTION_PENDING');
       const beforeModelDispatch = () => {
         if (phase !== 'ready') fail('RUNTIME_SESSION_CHANGED');
@@ -235,14 +244,14 @@ export async function reserveHostSession({
       job.lane = op;
       const value = modelSettings(
         await callbacks.setModel({
-          ...input.data,
+          ...input,
           ...identity,
           beforeDispatch: beforeModelDispatch,
         }),
       );
       const actual = await state();
-      if (!sameModel(value.model, actual.model) || value.thinking_level !== actual.thinkingLevel)
-        fail('MODEL_SELECTION_CHANGED');
+      if (input.requireExact) assertModelSelection(input, actual);
+      assertModelSelection(value, actual);
       return value;
     } else if (op === 'compact') {
       if (typeof callbacks.compact !== 'function') fail('COMPACT_UNSUPPORTED');
@@ -255,7 +264,7 @@ export async function reserveHostSession({
       if (active('compact')) fail('COMPACTION_PENDING');
       if (active('set_model')) fail('MODEL_SELECTION_PENDING');
       beforeDispatch();
-      const input = attachedPromptInput(args);
+      const input = attachedPromptInput(args, observed);
       if (input.images && callbacks.supportsImages !== true) fail('IMAGE_INPUT_UNSUPPORTED');
       // The host owns admission and idle observation. A transport-level idle
       // check cannot replace its input/preparation coordination.
@@ -323,8 +332,9 @@ export async function reserveHostSession({
     if (callbacks || phase === 'closed') fail('HOST_ADAPTER_ALREADY_STARTED');
     if (
       !value ||
-      (value.supportsImages !== undefined && typeof value.supportsImages !== 'boolean') ||
-      (value.supportsIdleOnly !== undefined && typeof value.supportsIdleOnly !== 'boolean') ||
+      ['supportsImages', 'supportsStrictThinking', 'supportsIdleOnly'].some(
+        (name) => value[name] !== undefined && typeof value[name] !== 'boolean',
+      ) ||
       !['state', 'snapshot', 'submit'].every((name) => typeof value[name] === 'function') ||
       ['release', 'cancel', 'stop', 'bash', 'setModel', 'compact', 'reload', 'readFeatures'].some(
         (name) => value[name] !== undefined && typeof value[name] !== 'function',
@@ -365,6 +375,7 @@ export async function reserveHostSession({
       await updateOwner(attachmentDir, target, record, {
         phase: 'ready',
         imagesSupported: callbacks.supportsImages === true,
+        strictThinkingSupported: callbacks.supportsStrictThinking === true,
         idleOnlySupported: callbacks.supportsIdleOnly === true,
         ...ownerProtocol,
         reloadSupported: typeof callbacks.reload === 'function',

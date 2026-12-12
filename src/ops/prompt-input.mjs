@@ -1,8 +1,6 @@
 import { z } from 'zod';
 import { parseAs, utf16String } from '../mcp/schema.mjs';
-import { modelPreferenceFields, sameModel } from './models.mjs';
-export const hasPromptSettings = (input) =>
-  input.model !== undefined || input.thinking_level !== undefined;
+import { assertModelSelection, hasModelSettings, modelPreferenceFields } from './models.mjs';
 
 // Fit a complete base64 prompt (including text/JSON overhead) into the existing
 // 8 MiB MCP/IPC request bound. No URL fetching or local-path access is implied.
@@ -67,31 +65,16 @@ export const promptSchema = z.object({
 });
 export function promptInput({ text, images, model, thinking_level }) {
   if (text === undefined && images === undefined) return undefined;
-  // Native queues remove consumed entries only for nonempty message text.
-  // Give image-only prompts a neutral label so completed steering/follow-up
-  // input cannot leave a phantom pending queue that blocks idle handoff.
-  return {
-    text: text ?? '[Image attachment]',
-    ...(images ? { images } : {}),
-    ...(model ? { model } : {}),
-    ...(thinking_level !== undefined ? { thinking_level } : {}),
-  };
+  return { text, images, model, thinking_level };
 }
-export function attachedPromptInput(args) {
+export function attachedPromptInput(args, state) {
   const input = promptInput(parseAs(promptSchema, args, 'INVALID_PROMPT_INPUT'));
   if (!input) throw new Error('INVALID_ATTACHED_SEND');
-  if (hasPromptSettings(input)) throw new Error('MODEL_SELECTION_UNSUPPORTED');
+  if (hasModelSettings(input)) throw new Error('MODEL_SELECTION_UNSUPPORTED');
   if (!SEND_MODES.includes(args.mode)) throw new Error('INVALID_ATTACHED_SEND');
-  return { ...input, mode: args.mode };
+  if (args.expected) assertModelSelection(args.expected, state);
+  return { text: input.text ?? '', images: input.images, mode: args.mode };
 }
-export function assertPromptSelection(input, state) {
-  if (
-    (input.model && !sameModel(input.model, state.model)) ||
-    (input.thinking_level !== undefined && state.thinkingLevel !== input.thinking_level)
-  )
-    throw new Error('MODEL_SELECTION_CHANGED');
-}
-
 // Public admission results are not completion tracking. Only a validated native
 // disposition establishes started/queued/handled. Dispatch alone leaves native
 // admission unobservable; an uncertain dispatch remains unknown.

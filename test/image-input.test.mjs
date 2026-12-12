@@ -27,10 +27,6 @@ test('image schemas expose native blocks and reject malformed, mislabeled and ov
     assert.ok(publicSchemas[tool].safeParse({ ...identity, images: [image] }).success);
     assert.ok(toolDefinitions().find((t) => t.name === tool).inputSchema.properties.images);
   }
-  assert.deepEqual(promptInput({ images: [image] }), {
-    text: '[Image attachment]',
-    images: [image],
-  });
   assert.equal(promptInput({}), undefined);
   for (const count of [1, MAX_IMAGES])
     assert.equal(imagesSchema.safeParse(Array(count).fill(image)).success, true);
@@ -58,7 +54,7 @@ test('image schemas expose native blocks and reject malformed, mislabeled and ov
   );
 });
 
-test('owned RPC create/send preserve image handling, transformation and native model selection', async (t) => {
+test('owned RPC preserves image-only input, extension transforms and native model selection', async (t) => {
   const { bridge, cwd } = await nativeOwner(t, {
     prefix: 'image-input',
     seed: false,
@@ -96,8 +92,10 @@ test('owned RPC create/send preserve image handling, transformation and native m
   assert.deepEqual(entries.findLast((e) => e.message?.role === 'user').message.content, [
     { type: 'text', text: 'IMAGE_TRANSFORMED' },
   ]);
-  assert.equal((await send('SELECT_IMAGE_TEST')).status, 'started');
+  assert.equal((await send()).status, 'started');
   const final = await releasedEntries(bridge, id);
+  const input = final.findLast((e) => e.message?.role === 'user').message.content;
+  assert.ok(!input.some((block) => block.type === 'text' && block.text));
   assert.deepEqual(parseEvidence(lastText(final)), [evidence]);
   assert.equal(final.findLast((e) => e.message?.role === 'assistant').message.model, 'vision');
 });

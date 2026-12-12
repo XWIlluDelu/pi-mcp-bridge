@@ -18,7 +18,7 @@ async function restoreEmptyContextSelection(pi, ctx, { file, sessionId, leafId }
   const manager = ctx.sessionManager;
   if (manager.getSessionFile() !== file || manager.getSessionId() !== sessionId) return;
   const branch = manager.getBranch(leafId);
-  // Pi 1.5.2 skips restoration when projection produces no context messages.
+  // Pi skips restoration when projection produces no context messages.
   // Read the pre-start branch so startup's model/thinking entries cannot win.
   if (!branch.length || sdk.buildSessionContext(branch, leafId).messages.length) return;
   const savedModel = branch.findLast((entry) => entry.type === 'model_change');

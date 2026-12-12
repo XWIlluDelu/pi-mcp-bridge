@@ -49,7 +49,7 @@ close before reopening. See [component versions](architecture.md#component-versi
 | `idle_only` send             | Native admission check               | Native admission gate                                 | SDK gate; unsupported by RPC binding    |
 | Standalone `update_session`  | Native setters + rename; busy OK     | Public setters + rename; busy OK                      | Native setters; busy supported          |
 | Prompt + model/thinking      | Proven-idle only                     | Supported via `set_model` then `send`                 | Supported via `set_model` then `send`   |
-| Native command (`!`/`!!`)    | Yes (`exclude_from_context`)         | Unsupported                                           | Yes                                     |
+| Native command (`!`/`!!`)    | Yes (`exclude_from_context`)         | Unsupported                                           | SDK supports both. RPC supports `!`.    |
 | Remote `stop`                | Agent, bash, and queued withdrawal   | Agent/bash + queue withdrawal (or `ctx.abort`)        | Yes                                     |
 | `maintain_session` (compact) | Idle by default; explicit interrupt  | Idle with admission gate; explicit interrupt          | SDK idle gate; RPC explicit interrupt   |
 | `maintain_session` (reload)  | Idle refresh through owned lifecycle | Native resource reload when idle                      | SDK native reload; RPC host callback    |
@@ -82,10 +82,17 @@ See [model controls](model-control.md) for public behavior.
 
 ### Host model setter
 
-A custom `setModel({model?, thinking_level?, sessionFile, sessionId, beforeDispatch})`
+For prompts with an explicit thinking level, pass `{ getSupportedThinkingLevels }`
+from the host's `@earendil-works/pi-ai/models` to `createSdkHostBinding` or
+`createRpcHostBinding`. Without this capability, Bridge returns
+`THINKING_SUPPORT_UNKNOWN` before changing the model.
+
+A custom `setModel({model?, thinking_level?, requireExact?, sessionFile, sessionId, beforeDispatch})`
 callback checks admission at dispatch, uses Pi's native setters, then verifies
 identity and returns the actual `{model:{provider,id}, thinking_level}`.
 For model-only changes, carry the prior effort through Pi's native fallback.
+Declare `supportsStrictThinking: true` only if the callback honors `requireExact`
+by checking the target's supported levels before either setter runs.
 
 ### Host compact callback
 

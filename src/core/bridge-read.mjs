@@ -98,19 +98,13 @@ async function listSessions(bridge, args = {}, { requestContext }) {
     hasMore = !title && candidates.length > offset + limit;
   const byFile = new Map(sessions.map((session) => [session.file, session]));
   // Poll just the requested page, or use a small lookahead when filtering by title.
-  const observe = (session) => runtimeMetadata(bridge.pool, session);
+  const observe = (session) => runtimeMetadata(bridge, session, args.session_id && args.wait_ms);
   const pending = page.slice(0, title ? 4 : limit).map(observe);
   for (const [index, session] of page.entries()) {
     if (title && index && page[index + 3]) pending.push(observe(page[index + 3]));
     const observed = await pending.shift();
-    let effective = observed;
-    if (args.session_id && args.wait_ms > 0 && effective.status.state === 'busy') {
-      const runtime = await bridge.pool.forRead(session).catch(() => null);
-      await bridge.waitForSettlement(session.id, args.wait_ms, { runtime });
-      effective = await runtimeMetadata(bridge.pool, session);
-    }
-    const name = Object.hasOwn(effective, 'name')
-      ? effective.name
+    const name = Object.hasOwn(observed, 'name')
+      ? observed.name
       : await savedSessionName(session, bridge.titleCache).catch(() => null);
     if (title && (!matches(name, title) || matching++ < offset)) continue;
     if (selected.length === limit) {
@@ -132,7 +126,7 @@ async function listSessions(bridge, args = {}, { requestContext }) {
       parent_session_id:
         parent && permitted(requestContext.permissions, 'list', parent) ? parent.id : null,
       last_activity: new Date(session.mtimeMs).toISOString(),
-      status: effective.status,
+      status: observed.status,
     });
   }
   return {

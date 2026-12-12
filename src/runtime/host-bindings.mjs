@@ -3,8 +3,8 @@
 import { requireInterruptCompaction } from '../ops/compact.mjs';
 import { nativeReadFeatures } from '../read/read-features.mjs';
 import { nativeBashResult } from '../ops/bash-execution.mjs';
-import { hasPromptSettings, promptOptions as options } from '../ops/prompt-input.mjs';
-import { modelState } from '../ops/models.mjs';
+import { promptOptions as options } from '../ops/prompt-input.mjs';
+import { hasModelSettings, modelState } from '../ops/models.mjs';
 import { createModelSetter } from '../ops/set-model.mjs';
 import { requestStop } from '../ops/stop-execution.mjs';
 import { reloadAdmission } from './reload-admission.mjs';
@@ -74,7 +74,10 @@ function tracker({ release, cancel, onError }) {
   };
 }
 
-export function createSdkHostBinding(session, { release, onError } = {}) {
+export function createSdkHostBinding(
+  session,
+  { release, onError, getSupportedThinkingLevels } = {},
+) {
   const tracked = tracker({
     release,
     onError,
@@ -99,9 +102,9 @@ export function createSdkHostBinding(session, { release, onError } = {}) {
   };
   const isIdle = () =>
     nativeActivity.isIdle() && !pendingBashes && admission.idle(session.sessionManager);
-  const state = async () => ({
+  const state = async ({ includeContextUsage } = {}) => ({
     ...hostState(session),
-    contextUsage: session.getContextUsage?.() ?? null,
+    contextUsage: includeContextUsage ? session.getContextUsage() : undefined,
     isIdle: isIdle(),
     isBashRunning: session.isBashRunning,
   });
@@ -120,6 +123,7 @@ export function createSdkHostBinding(session, { release, onError } = {}) {
       return { ...before, ...snapshot };
     },
     supportsImages: true,
+    supportsStrictThinking: typeof getSupportedThinkingLevels === 'function',
     supportsIdleOnly: true,
     reload: async ({ beforeDispatch, ...expected }) => {
       verify(expected);
@@ -149,13 +153,14 @@ export function createSdkHostBinding(session, { release, onError } = {}) {
           : admission.compact(session.sessionManager, nativeActivity, compact, pendingBashes > 0);
       }),
     setModel: createModelSetter({
-      state,
+      state: () => session,
+      getSupportedThinkingLevels,
       models: () => session.modelRuntime.getAvailableSnapshot(),
       setModel: (model) => tracked.track(session.setModel(model)),
       setThinkingLevel: (level) => session.setThinkingLevel(level),
     }),
     submit: async ({ text, images, model, thinking_level, mode = 'steer', beforeDispatch }) => {
-      if (hasPromptSettings({ model, thinking_level }))
+      if (hasModelSettings({ model, thinking_level }))
         throw new Error('MODEL_SELECTION_UNSUPPORTED');
       beforeDispatch?.();
       if (mode === 'idle_only' && (!isIdle() || session.pendingMessageCount > 0))
@@ -211,7 +216,10 @@ export function createSdkHostBinding(session, { release, onError } = {}) {
   };
 }
 
-export function createRpcHostBinding(client, { release, reload, onError } = {}) {
+export function createRpcHostBinding(
+  client,
+  { release, reload, onError, getSupportedThinkingLevels } = {},
+) {
   if (
     ['getAvailableModels', 'setModel', 'setThinkingLevel'].some(
       (name) => typeof client?.[name] !== 'function',
@@ -240,6 +248,7 @@ export function createRpcHostBinding(client, { release, reload, onError } = {}) 
         return { ...identity(before), entries, leafId };
       }),
     supportsImages: true,
+    supportsStrictThinking: typeof getSupportedThinkingLevels === 'function',
     // RpcClient has no reload command. The host callback must atomically refuse
     // busy local work, invoke beforeDispatch immediately before native reload,
     // and await completion on the same writer. A prompt ACK is not completion;
@@ -264,13 +273,14 @@ export function createRpcHostBinding(client, { release, reload, onError } = {}) 
         }
       }),
     setModel: createModelSetter({
-      state,
+      state: () => client.getState(),
+      getSupportedThinkingLevels,
       models: () => client.getAvailableModels(),
       setModel: (model) => tracked.track(client.setModel(model.provider, model.id)),
       setThinkingLevel: (level) => tracked.track(client.setThinkingLevel(level)),
     }),
     submit: async ({ text, images, model, thinking_level, mode = 'steer', beforeDispatch }) => {
-      if (hasPromptSettings({ model, thinking_level }))
+      if (hasModelSettings({ model, thinking_level }))
         throw new Error('MODEL_SELECTION_UNSUPPORTED');
       // getState excludes native preparation and cannot reserve idle admission
       // across getState -> prompt. Only a host-side gate can offer idle_only.
@@ -288,8 +298,10 @@ export function createRpcHostBinding(client, { release, reload, onError } = {}) 
         return unconfirmedPrompt();
       }
     },
-    bash: ({ command, onResult, beforeDispatch, ...expected }) =>
+    bash: ({ command, excludeFromContext, onResult, beforeDispatch, ...expected }) =>
       bound(state, expected, async (_before, verify) => {
+        // RpcClient.bash accepts only the command, unlike the native wire request.
+        if (excludeFromContext) throw new Error('BASH_UNSUPPORTED');
         beforeDispatch?.();
         const result = await tracked.track(client.bash(command));
         await verify();

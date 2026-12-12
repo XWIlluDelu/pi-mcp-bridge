@@ -11,7 +11,7 @@ import { assertReadSnapshot, READ_CONTRACT } from '../read/context-read.mjs';
 import { stopReceipt, inlineWithdrawal } from '../ops/stop-execution.mjs';
 import { inlineBashResult } from '../ops/bash-execution.mjs';
 import { compactMetadata, nativeCompactReason } from '../ops/compact.mjs';
-import { hasPromptSettings, attachedPromptResult } from '../ops/prompt-input.mjs';
+import { attachedPromptResult } from '../ops/prompt-input.mjs';
 import { diagnostics } from '../core/diagnostics.mjs';
 import {
   OwnerFailure,
@@ -21,6 +21,7 @@ import {
 } from '../core/errors.mjs';
 // Cooperative, owner-private Linux/macOS Unix-socket attachment transport. No credentials.
 import fs from 'node:fs/promises';
+import { hasModelSettings } from '../ops/models.mjs';
 import { modelSettings } from '../ops/set-model.mjs';
 import path from 'node:path';
 import net from 'node:net';
@@ -171,10 +172,11 @@ export async function assertNoOtherLiveOwner(dir, session, options) {
   }
   return current;
 }
-export async function vacantClaim(dir, session) {
+export async function vacantClaim(dir, session, { cold } = {}) {
   const current = await assertNoOtherLiveOwner(dir, session);
   if (current && (await ownerAlive(current.owner)))
     throw new OwnerFailure('LIVE_OWNER_UNREACHABLE');
+  if (cold && current?.noColdReacquire) throw new OwnerFailure('COLD_REACQUIRE_BLOCKED');
   return current;
 }
 export function newOwnerRecord(dir, session, kind, owner, handoff) {
@@ -197,8 +199,7 @@ export function newOwnerRecord(dir, session, kind, owner, handoff) {
 export async function reserveOwner(dir, session, kind, owner = undefined, handoff) {
   return registryTransaction(dir, async () => {
     if (!handoff) await assertSingleSessionFile(session.file);
-    const old = await vacantClaim(dir, session);
-    if (kind === 'rpc' && old?.noColdReacquire) throw new OwnerFailure('COLD_REACQUIRE_BLOCKED');
+    const old = await vacantClaim(dir, session, { cold: kind === 'rpc' });
     if (handoff && !(await ownerAlive(owner))) throw new OwnerFailure('HANDOFF_REQUESTER_GONE');
     const record = newOwnerRecord(dir, session, kind, owner ?? (await processIdentity()), handoff);
     if (old?.noColdReacquire) record.noColdReacquire = true;
@@ -394,13 +395,6 @@ export class AttachedRuntime {
       op === 'release' && current.kind === 'host' && current.phase === 'transitioning';
     if ((current.phase !== 'ready' && !closingHost) || !(await ownerAlive(current.owner)))
       throw new OwnerFailure('LIVE_OWNER_UNREACHABLE');
-    if (
-      op === 'send' &&
-      body.mode === 'idle_only' &&
-      current.kind === 'host' &&
-      current.idleOnlySupported !== true
-    )
-      throw new OwnerFailure('HOST_ADMISSION_UNSUPPORTED');
     const serialized = ownerEnvelope(current, {
       op,
       body,
@@ -571,12 +565,16 @@ export class AttachedRuntime {
       throw error;
     }
   }
-  selectModel(model, { thinkingLevel, beforeDispatch } = {}) {
+  selectModel(model, { thinkingLevel, forPrompt, beforeDispatch } = {}) {
+    const requireExact = forPrompt && thinkingLevel !== undefined;
+    if (requireExact && this.record.strictThinkingSupported !== true)
+      throw new OwnerFailure('THINKING_SUPPORT_UNKNOWN');
     return this.#mutationResult(
       'set_model',
       {
         ...(model ? { model } : {}),
         ...(thinkingLevel !== undefined ? { thinking_level: thinkingLevel } : {}),
+        ...(requireExact ? { requireExact } : {}),
       },
       beforeDispatch,
       modelSettings,
@@ -584,19 +582,30 @@ export class AttachedRuntime {
   }
   async submitPrompt(input, { authorize, selection }) {
     const { images, text, mode, model, thinking_level } = input;
-    if (hasPromptSettings(input)) {
+    if (images && this.record.imagesSupported !== true)
+      throw new OwnerFailure('IMAGE_INPUT_UNSUPPORTED');
+    if (
+      mode === 'idle_only' &&
+      this.record.kind === 'host' &&
+      this.record.idleOnlySupported !== true
+    )
+      throw new OwnerFailure('HOST_ADMISSION_UNSUPPORTED');
+    if (hasModelSettings(input)) {
       // Owners accept settings and input as distinct operations. Keep the
       // observed selection in the receipt even if dispatch is later refused.
       selection.model_selection = await this.selectModel(model, {
         thinkingLevel: thinking_level,
+        forPrompt: true,
         beforeDispatch: authorize,
       });
       await authorize?.();
     }
-    if (images && this.record.imagesSupported !== true)
-      throw new OwnerFailure('IMAGE_INPUT_UNSUPPORTED');
     return attachedPromptResult(
-      await this.request('send', { text, images, mode }, { beforeDispatch: authorize }),
+      await this.request(
+        'send',
+        { text, images, mode, expected: selection.model_selection },
+        { beforeDispatch: authorize },
+      ),
     );
   }
   setSessionName(name, beforeDispatch) {
