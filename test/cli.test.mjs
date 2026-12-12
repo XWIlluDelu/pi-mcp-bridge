@@ -32,6 +32,13 @@ test('CLI init and doctor create and validate a working owner configuration', as
       '--json',
     ]);
     assert.equal(created.httpPort, 43211);
+    for (const flag of ['allow-command', 'allow-delete', 'force'])
+      await assert.rejects(initConfig([configFile, `--${flag}=false`]), {
+        code: 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE',
+      });
+    const { grants } = JSON.parse(await fs.readFile(configFile, 'utf8'));
+    assert.equal(grants[0].command, false);
+    assert.equal(grants[0].delete, false);
     const report = await runDoctor([configFile, '--json']);
     assert.equal(report.ok, true);
 
