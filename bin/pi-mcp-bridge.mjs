@@ -210,15 +210,13 @@ export async function runDoctor(args = []) {
       }
     }
 
-    const settingsFile = path.join(
-      config.piRuntime?.agentDir ?? defaultAgentDir(),
-      'settings.json',
-    );
+    const agentDir = config.piRuntime?.agentDir ?? defaultAgentDir();
+    const settingsFile = path.join(agentDir, 'settings.json');
     try {
       const settings = JSON.parse(await fs.readFile(settingsFile, 'utf8'));
       const registered =
         Array.isArray(settings.extensions) &&
-        settings.extensions.some((entry) => path.resolve(entry) === companionEntry);
+        settings.extensions.some((entry) => path.resolve(agentDir, entry) === companionEntry);
       record(
         'tui-companion',
         registered,

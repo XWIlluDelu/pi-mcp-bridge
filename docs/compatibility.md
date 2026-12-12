@@ -4,10 +4,10 @@ Native reading works without modules. Configured modules run with the owner's Un
 
 ## Owner configuration
 
-The [repository examples](https://github.com/XWIlluDelu/pi-mcp-bridge/tree/main/integrations)
-are distributed separately. Copy the chosen `index.mjs` to a stable path outside
-the Bridge installation and set `module` to its absolute path in `owner.json`.
-To update an adapter, replace its file and restart Bridge.
+For a first install, open `integrations/` in the [source repository](https://github.com/XWIlluDelu/pi-mcp-bridge)
+at your Bridge release tag or development commit. Copy the adapter's `index.mjs`
+outside the Bridge installation and set `module` to its absolute path in `owner.json`.
+To update an adapter, replace it with a compatible file and restart Bridge.
 
 `compatibilityModules` defaults to an empty list. Each entry takes an absolute `module` path (an ESM file or a directory containing `index.mjs`), an optional `enabled` flag (default true) and module-specific `options`. Bridge skips disabled modules and rejects duplicate paths or active module IDs. Changes require a service restart and appear in [`health.restart_required`](configuration.md#request-permission-snapshots).
 

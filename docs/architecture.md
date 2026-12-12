@@ -49,8 +49,7 @@ the target's advertised release in the existing wire `version` slot so running
 owners recognize the request. Operations depend on the current envelope,
 request and reply shapes, and the required owner capability. Live reads use
 `READ_CONTRACT` and report `OWNER_READ_REFRESH_REQUIRED` when it differs.
-The writer claim remains in force through interface mismatches. See
-[AGENTS.md](https://github.com/XWIlluDelu/pi-mcp-bridge/blob/main/AGENTS.md) for the release and ownership rules.
+The writer claim remains in force through interface mismatches.
 
 ## Invariants
 
